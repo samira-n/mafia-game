@@ -511,6 +511,7 @@ class RoomController extends Controller
         ]);
     }
 
+    
     public function vote(
         Request $request,
         VotingService $votingService
@@ -547,7 +548,7 @@ class RoomController extends Controller
         }
 
         // Передаём голос в сервис
-        $vote = $votingService->castVote(
+        $result = $votingService->castVote(
             $game,
             $gamePlayer,
             $validated['target_id']
@@ -555,12 +556,20 @@ class RoomController extends Controller
 
         return response()->json([
             'message' => 'Ваш голос принят',
+
             'vote' => [
-                'id' => $vote->id,
-                'target_id' => $vote->target_id,
-                'round' => $vote->round,
+                'id' => $result['vote']->id,
+                'target_id' => $result['vote']->target_id,
+                'round' => $result['vote']->round,
             ],
+
+            // Завершилось ли голосование
+            'voting_completed' => $result['voting_completed'],
+
+            // Результат голосования, если оно завершилось
+            'resolution' => $result['resolution'],
         ], 201);
     }
+
 
 }

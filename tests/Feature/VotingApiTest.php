@@ -365,4 +365,259 @@ class VotingApiTest extends TestCase
 
         $this->assertTrue($votingService->hasEveryoneVoted($game));
     }
+
+    public function test_town_wins_when_last_mafia_player_is_eliminated(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        // Первый игрок — мафия
+        $players[0]->update([
+            'role' => 'mafia',
+            'team' => 'mafia',
+        ]);
+
+        // Остальные игроки — мирные жители
+        // Все голосуют против мафии, кроме неё самой
+        for ($i = 1; $i < 5; $i++) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => $players[0]->id],
+                ['Authorization' => "Bearer player-token-" . ($i + 1)]
+            )->assertCreated();
+        }
+
+        // Мафия воздерживается
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => null],
+            ['Authorization' => 'Bearer player-token-1']
+        );
+
+        $response->assertCreated()
+            ->assertJson([
+                'voting_completed' => true,
+                'resolution' => [
+                    'result' => 'eliminated',
+                    'winner' => 'town',
+                    'game_finished' => true,
+                ],
+            ]);
+
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'finished',
+            'winner' => 'town',
+        ]);
+
+        $this->assertNotNull($game->fresh()->finished_at);
+    }
+
+    public function test_mafia_wins_when_its_count_equals_town_count(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        // Два мафиози
+        $players[0]->update(['team' => 'mafia', 'role' => 'mafia']);
+        $players[1]->update(['team' => 'mafia', 'role' => 'mafia']);
+
+        // Один игрок уже выбыл до этого голосования.
+        // Остаются 2 мафиози и 2 мирных.
+        $players[4]->update(['is_alive' => false]);
+
+        // Оба мафиози и один мирный голосуют против второго мирного.
+        foreach ([0, 1, 3] as $index) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => $players[2]->id],
+                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
+            )->assertCreated();
+        }
+
+        // Второй мирный воздерживается
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => null],
+            ['Authorization' => 'Bearer player-token-3']
+        );
+
+        $response->assertCreated()
+            ->assertJson([
+                'voting_completed' => true,
+                'resolution' => [
+                    'result' => 'eliminated',
+                    'winner' => 'mafia',
+                    'game_finished' => true,
+                ],
+            ]);
+
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'finished',
+            'winner' => 'mafia',
+        ]);
+
+        $this->assertNotNull($game->fresh()->finished_at);
+    }
+
+    public function test_game_continues_when_mafia_has_not_reached_parity(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        // Один мафиози и четыре мирных
+        $players[0]->update([
+            'role' => 'mafia',
+            'team' => 'mafia',
+        ]);
+
+        // Все голосуют против второго игрока.
+        // Второй игрок воздерживается.
+        for ($i = 0; $i < 5; $i++) {
+            $targetId = $i === 1 ? null : $players[1]->id;
+
+            $response = $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => $targetId],
+                ['Authorization' => 'Bearer player-token-' . ($i + 1)]
+            );
+
+            $response->assertCreated();
+        }
+
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'active',
+            'winner' => null,
+        ]);
+
+        $this->assertNull($game->fresh()->finished_at);
+    }
+
+    public function test_game_moves_to_next_night_after_player_elimination(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        // Первый игрок — мафия
+        $players[0]->update([
+            'role' => 'mafia',
+            'team' => 'mafia',
+        ]);
+
+        // Первые четыре игрока голосуют против пятого
+        for ($i = 0; $i < 4; $i++) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => $players[4]->id],
+                ['Authorization' => 'Bearer player-token-' . ($i + 1)]
+            )->assertCreated();
+        }
+
+        // Пятый игрок воздерживается
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => null],
+            ['Authorization' => 'Bearer player-token-5']
+        )->assertCreated();
+
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'active',
+            'phase' => 'night',
+            'round' => 2,
+        ]);
+
+        $this->assertFalse($players[4]->fresh()->is_alive);
+    }
+
+    public function test_game_moves_to_next_night_after_draw(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        // Два голоса за пятого игрока
+        foreach ([0, 1] as $index) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => $players[4]->id],
+                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
+            )->assertCreated();
+        }
+
+        // Два голоса за второго игрока
+        foreach ([2, 3] as $index) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => $players[1]->id],
+                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
+            )->assertCreated();
+        }
+
+        // Пятый игрок воздерживается
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => null],
+            ['Authorization' => 'Bearer player-token-5']
+        )->assertCreated();
+
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'active',
+            'phase' => 'night',
+            'round' => 2,
+        ]);
+
+        // Все игроки остались живы
+        foreach ($players as $player) {
+            $this->assertTrue($player->fresh()->is_alive);
+        }
+    }
+
+    public function test_game_moves_to_next_night_when_everyone_abstains(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        foreach ($players as $index => $player) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => null],
+                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
+            )->assertCreated();
+        }
+
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'active',
+            'phase' => 'night',
+            'round' => 2,
+        ]);
+
+        foreach ($players as $player) {
+            $this->assertTrue($player->fresh()->is_alive);
+        }
+    }
+
+    public function test_moderator_mode_does_not_automatically_advance_phase(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        // Переключаем комнату в режим ведущего
+        $room->update([
+            'mode' => 'moderator',
+        ]);
+
+        // Все игроки воздерживаются
+        foreach ($players as $index => $player) {
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote",
+                ['target_id' => null],
+                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
+            )->assertCreated();
+        }
+
+        // Фаза и раунд не изменились
+        $this->assertDatabaseHas('games', [
+            'id' => $game->id,
+            'status' => 'active',
+            'phase' => 'voting',
+            'round' => 1,
+        ]);
+    }
 }

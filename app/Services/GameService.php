@@ -185,5 +185,34 @@ class GameService
         });
     }
 
+    public function checkWinner(Game $game): ?string
+    {
+        // Получаем количество живых игроков мафии
+        $aliveMafiaCount = $game->players()
+            ->where('is_alive', true)
+            ->where('team', 'mafia')
+            ->count();
+
+        // Получаем количество живых мирных жителей
+        $aliveTownCount = $game->players()
+            ->where('is_alive', true)
+            ->where('team', 'town')
+            ->count();
+
+        // Если мафии больше не осталось — победили мирные
+        if ($aliveMafiaCount === 0) {
+            return 'town';
+        }
+
+        // Если мафии столько же, сколько мирных,
+        // победила мафия
+        if ($aliveMafiaCount >= $aliveTownCount) {
+            return 'mafia';
+        }
+
+        // Игра продолжается
+        return null;
+    }
+
 
 }

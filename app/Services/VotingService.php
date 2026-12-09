@@ -10,11 +10,16 @@ use Illuminate\Validation\ValidationException;
 
 class VotingService
 {
+
+    public function __construct(
+        private GameService $gameService
+    ) {}
+    
     public function castVote(
         Game $game,
         GamePlayer $voter,
         ?int $targetId
-    ): Vote {
+    ): array {
 
         return DB::transaction(function () use (
             $game,
@@ -60,9 +65,8 @@ class VotingService
                 ]);
             }
 
-            // Если игрок выбрал цель, проверяем её
+            // Проверяем выбранную цель
             if ($targetId !== null) {
-
                 $target = GamePlayer::whereKey($targetId)
                     ->where('game_id', $lockedGame->id)
                     ->first();
@@ -75,14 +79,32 @@ class VotingService
             }
 
             // Сохраняем голос
-            return Vote::create([
+            $vote = Vote::create([
                 'game_id' => $lockedGame->id,
                 'voter_id' => $lockedVoter->id,
                 'target_id' => $targetId,
                 'round' => $lockedGame->round,
             ]);
+
+            // Проверяем, все ли живые игроки проголосовали
+            $completed = $this->hasEveryoneVoted($lockedGame);
+
+            // Если все проголосовали, подсчитываем результат
+            $resolution = null;
+
+            if ($completed) {
+                $resolution = $this->resolveVotingLocked($lockedGame);
+            }
+
+            // Возвращаем голос и результат голосования
+            return [
+                'vote' => $vote,
+                'voting_completed' => $completed,
+                'resolution' => $resolution,
+            ];
         });
     }
+
 
     public function hasEveryoneVoted(Game $game): bool
     {
@@ -107,6 +129,7 @@ class VotingService
             && $alivePlayersCount === $votedPlayersCount;
     }
 
+    
     public function resolveVoting(Game $game): array
     {
         return DB::transaction(function () use ($game) {
@@ -116,77 +139,134 @@ class VotingService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Проверяем фазу
-            if (
-                $lockedGame->status !== 'active' ||
-                $lockedGame->phase !== 'voting'
-            ) {
-                throw ValidationException::withMessages([
-                    'game' => 'Сейчас невозможно завершить голосование',
-                ]);
-            }
-
-            // Получаем все голоса текущего раунда
-            $votes = Vote::where('game_id', $lockedGame->id)
-                ->where('round', $lockedGame->round)
-                ->get();
-
-            // Считаем количество голосов за каждого игрока
-            $results = $votes
-                ->filter(fn ($vote) => $vote->target_id !== null)
-                ->groupBy('target_id')
-                ->map(fn ($group) => $group->count());
-
-            // Если никто не получил ни одного голоса
-            if ($results->isEmpty()) {
-                return [
-                    'eliminated_player_id' => null,
-                    'result' => 'no_votes',
-                    'votes' => $results,
-                ];
-            }
-
-            // Находим максимальное количество голосов
-            $maxVotes = $results->max();
-
-            // Определяем игроков с максимальным количеством голосов
-            $winners = $results->filter(
-                fn ($count) => $count === $maxVotes
-            );
-
-            // Если ничья — никто не выбывает
-            if ($winners->count() > 1) {
-                return [
-                    'eliminated_player_id' => null,
-                    'result' => 'draw',
-                    'votes' => $results,
-                ];
-            }
-
-            // Определяем выбывшего игрока
-            $eliminatedId = (int) $winners->keys()->first();
-
-            $eliminatedPlayer = GamePlayer::whereKey($eliminatedId)
-                ->where('game_id', $lockedGame->id)
-                ->where('is_alive', true)
-                ->first();
-
-            if (!$eliminatedPlayer) {
-                throw ValidationException::withMessages([
-                    'game' => 'Не удалось определить выбывшего игрока',
-                ]);
-            }
-
-            // Исключаем игрока из игры
-            $eliminatedPlayer->is_alive = false;
-            $eliminatedPlayer->eliminated_at = now();
-            $eliminatedPlayer->save();
-
-            return [
-                'eliminated_player_id' => $eliminatedPlayer->id,
-                'result' => 'eliminated',
-                'votes' => $results,
-            ];
+            return $this->resolveVotingLocked($lockedGame);
         });
     }
+
+
+    private function resolveVotingLocked(Game $lockedGame): array
+    {
+        // Проверяем фазу игры
+        if (
+            $lockedGame->status !== 'active' ||
+            $lockedGame->phase !== 'voting'
+        ) {
+            throw ValidationException::withMessages([
+                'game' => 'Сейчас невозможно завершить голосование',
+            ]);
+        }
+
+        // Получаем голоса текущего раунда
+        $votes = Vote::where('game_id', $lockedGame->id)
+            ->where('round', $lockedGame->round)
+            ->get();
+
+        // Считаем количество голосов за каждого игрока
+        $results = $votes
+            ->filter(fn ($vote) => $vote->target_id !== null)
+            ->groupBy('target_id')
+            ->map(fn ($group) => $group->count());
+
+        // Если никто не получил голосов
+        if ($results->isEmpty()) {
+
+            $this->advanceToNextNightIfAutomatic($lockedGame);
+
+            return [
+                'eliminated_player_id' => null,
+                'result' => 'no_votes',
+                'votes' => $results,
+                'winner' => null,
+                'game_finished' => false,
+                'next_phase' => $lockedGame->phase,
+                'round' => $lockedGame->round,
+            ];
+        }
+
+        // Находим максимальное количество голосов
+        $maxVotes = $results->max();
+
+        $winners = $results->filter(
+            fn ($count) => $count === $maxVotes
+        );
+
+        // Если ничья — никто не выбывает
+        if ($winners->count() > 1) {
+
+            $this->advanceToNextNightIfAutomatic($lockedGame);
+
+            return [
+                'eliminated_player_id' => null,
+                'result' => 'draw',
+                'votes' => $results,
+                'winner' => null,
+                'game_finished' => false,
+                'next_phase' => $lockedGame->phase,
+                'round' => $lockedGame->round,
+            ];
+        }
+
+        // Определяем выбывшего игрока
+        $eliminatedId = (int) $winners->keys()->first();
+
+        $eliminatedPlayer = GamePlayer::whereKey($eliminatedId)
+            ->where('game_id', $lockedGame->id)
+            ->where('is_alive', true)
+            ->first();
+
+        if (!$eliminatedPlayer) {
+            throw ValidationException::withMessages([
+                'game' => 'Не удалось определить выбывшего игрока',
+            ]);
+        }
+
+        // Исключаем игрока из игры
+        $eliminatedPlayer->is_alive = false;
+        $eliminatedPlayer->eliminated_at = now();
+        $eliminatedPlayer->save();
+
+        // Проверяем победителя
+        $winner = $this->gameService->checkWinner($lockedGame);
+
+        // Если победитель определён — завершаем игру
+        if ($winner !== null) {
+            $lockedGame->status = 'finished';
+            $lockedGame->winner = $winner;
+            $lockedGame->finished_at = now();
+            $lockedGame->save();
+        } else {
+            // Если победителя нет — переходим к следующей ночи
+            $this->advanceToNextNightIfAutomatic($lockedGame);
+        }
+
+        return [
+            'eliminated_player_id' => $eliminatedPlayer->id,
+            'result' => 'eliminated',
+            'votes' => $results,
+            'winner' => $winner,
+            'game_finished' => $winner !== null,
+            'next_phase' => $lockedGame->phase,
+            'round' => $lockedGame->round,
+        ];
+    }
+
+    private function advanceToNextNightIfAutomatic(Game $game): void
+    {
+        // Получаем режим комнаты
+        $mode = $game->room()->value('mode');
+
+        // В режиме ведущего фазы переключаются вручную
+        if ($mode !== 'automatic') {
+            return;
+        }
+
+        // Переходим к следующей ночи
+        $game->phase = 'night';
+        $game->round++;
+        $game->phase_started_at = now();
+
+        $game->save();
+    }
+
+
 }
