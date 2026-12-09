@@ -1,0 +1,51 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Game extends Model
+{
+    protected $fillable = [
+        'room_id',
+        'status',
+        'phase',
+        'round',
+        'winner',
+        'started_at',
+        'finished_at',
+        'phase_started_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'round' => 'integer',
+            'started_at' => 'datetime',
+            'finished_at' => 'datetime',
+            'phase_started_at' => 'datetime',
+        ];
+    }
+
+    public function room(): BelongsTo
+    {
+        return $this->belongsTo(Room::class);
+    }
+
+    public function players(): HasMany
+    {
+        return $this->hasMany(GamePlayer::class);
+    }
+
+    public function actions(): HasMany
+    {
+        return $this->hasMany(GameAction::class);
+    }
+
+    public function votes(): HasMany
+    {
+        return $this->hasMany(Vote::class);
+    }
+}

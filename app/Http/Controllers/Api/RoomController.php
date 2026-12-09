@@ -1,0 +1,566 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Room;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use App\Models\RoomPlayer;
+use Illuminate\Support\Facades\DB;
+use App\Services\GameService;
+use App\Services\VotingService;
+
+class RoomController extends Controller
+{
+    
+    public function store(Request $request)
+    {
+        //Проверяем входящие данные
+        $validated = $request->validate([
+            'host_nickname' => [
+                'required',
+                'string',
+                'min:2',
+                'max:20',
+            ],
+
+            'mode' => [
+                'required',
+                Rule::in(['automatic', 'moderator']),
+            ],
+
+            'settings' => [
+                'sometimes',
+                'array',
+            ],
+
+            'settings.max_players' => [
+                'sometimes',
+                'integer',
+                'min:4',
+                'max:20',
+            ],
+
+            'settings.voting_time' => [
+                'sometimes',
+                'integer',
+                'min:15',
+                'max:300',
+            ],
+
+            'settings.discussion_time' => [
+                'sometimes',
+                'integer',
+                'min:30',
+                'max:600',
+            ],
+        ]);
+
+        //Настройки комнаты по умолчанию
+        $settings = array_merge([
+            'max_players' => 10,
+            'voting_time' => 60,
+            'discussion_time' => 180,
+        ], $validated['settings'] ?? []);
+
+        //Генерируем токен владельца
+        $hostToken = bin2hex(random_bytes(32));
+
+        //Генерируем токен игрока только для automatic
+        $playerToken = null;
+
+        if ($validated['mode'] === 'automatic') {
+            $playerToken = bin2hex(random_bytes(32));
+        }
+
+        //Создаём комнату и при необходимости игрока
+        $room = DB::transaction(function () use (
+            $validated,
+            $settings,
+            $hostToken,
+            $playerToken
+        ) {
+            // Генерируем уникальный код комнаты
+            do {
+                $code = strtoupper(Str::random(6));
+            } while (Room::where('code', $code)->exists());
+
+            // Создаём комнату
+            $room = Room::create([
+                'code' => $code,
+                'host_nickname' => $validated['host_nickname'],
+                'host_token_hash' => hash('sha256', $hostToken),
+                'mode' => $validated['mode'],
+                'status' => 'waiting',
+                'settings' => $settings,
+            ]);
+
+            // В automatic создатель становится первым игроком
+            if ($playerToken !== null) {
+                $room->players()->create([
+                    'nickname' => $validated['host_nickname'],
+                    'token_hash' => hash('sha256', $playerToken),
+                    'last_seen_at' => now(),
+                ]);
+            }
+
+            return $room;
+        });
+
+        //Формируем ответ
+        $response = [
+            'message' => 'Комната успешно создана',
+            'room' => [
+                'id' => $room->id,
+                'code' => $room->code,
+                'host_nickname' => $room->host_nickname,
+                'mode' => $room->mode,
+                'status' => $room->status,
+                'settings' => $room->settings,
+            ],
+            'host_token' => $hostToken,
+        ];
+
+        // Токен игрока возвращаем только в automatic
+        if ($playerToken !== null) {
+            $response['player_token'] = $playerToken;
+        }
+
+        return response()->json($response, 201);
+    }
+
+
+    public function show(string $code)
+    {
+        // Ищем комнату по коду
+        $room = Room::where('code', strtoupper($code))->first();
+
+        // Если комната не найдена
+        if (!$room) {
+            return response()->json([
+                'message' => 'Комната не найдена',
+            ], 404);
+        }
+
+        // Получаем участников комнаты
+        $players = $room->players()
+            ->select('id', 'nickname', 'is_ready', 'is_connected')
+            ->get();
+
+        // Формируем ответ
+        return response()->json([
+            'room' => [
+                'code' => $room->code,
+                'host_nickname' => $room->host_nickname,
+                'mode' => $room->mode,
+                'status' => $room->status,
+                'players_count' => $players->count(),
+                'players' => $players,
+                'settings' => $room->settings,
+            ],
+        ]);
+    }
+
+
+    public function join(Request $request, string $code)
+    {
+        //Проверяем никнейм
+        $validated = $request->validate([
+            'nickname' => [
+                'required',
+                'string',
+                'min:2',
+                'max:20',
+            ],
+        ]);
+
+        // 2. Ищем комнату
+        $room = Room::where('code', strtoupper($code))->first();
+
+        if (!$room) {
+            return response()->json([
+                'message' => 'Комната не найдена',
+            ], 404);
+        }
+
+        //Проверяем статус комнаты
+        if ($room->status !== 'waiting') {
+            return response()->json([
+                'message' => 'Игра уже началась или комната закрыта',
+            ], 409);
+        }
+
+        //Проверяем, не занят ли никнейм
+        $nicknameExists = $room->players()
+            ->whereRaw('LOWER(nickname) = ?', [
+                mb_strtolower($validated['nickname'])
+            ])
+            ->exists();
+
+        if ($nicknameExists) {
+            return response()->json([
+                'message' => 'Этот никнейм уже занят',
+            ], 409);
+        }
+
+        //Проверяем количество участников
+        $playersCount = $room->players()->count();
+
+        if ($playersCount >= $room->settings['max_players']) {
+            return response()->json([
+                'message' => 'В комнате нет свободных мест',
+            ], 409);
+        }
+
+        //Генерируем токен игрока
+        $playerToken = bin2hex(random_bytes(32));
+
+        //Создаём участника комнаты
+        $player = $room->players()->create([
+            'nickname' => $validated['nickname'],
+            'token_hash' => hash('sha256', $playerToken),
+            'is_ready' => false,
+            'is_connected' => true,
+            'last_seen_at' => now(),
+        ]);
+
+        //Возвращаем ответ
+        return response()->json([
+            'message' => 'Вы успешно присоединились к комнате',
+            'player' => [
+                'id' => $player->id,
+                'nickname' => $player->nickname,
+                'is_ready' => $player->is_ready,
+                'is_connected' => $player->is_connected,
+            ],
+            'player_token' => $playerToken,
+        ], 201);
+    }
+
+    public function me(Request $request)
+    {
+        // Получаем игрока, которого определил Middleware
+        $player = $request->attributes->get('roomPlayer');
+
+        return response()->json([
+            'player' => [
+                'id' => $player->id,
+                'nickname' => $player->nickname,
+                'is_ready' => $player->is_ready,
+                'is_connected' => $player->is_connected,
+            ],
+        ]);
+    }
+
+    public function reconnect(Request $request)
+    {
+        //Получаем авторизованного игрока из middleware
+        $player = $request->attributes->get('roomPlayer');
+
+        //Отмечаем игрока как подключённого
+        $player->is_connected = true;
+        $player->last_seen_at = now();
+        $player->disconnected_at = null;
+        $player->save();
+
+        return response()->json([
+            'message' => 'Вы успешно переподключились к комнате',
+            'player' => [
+                'id' => $player->id,
+                'nickname' => $player->nickname,
+                'is_ready' => $player->is_ready,
+                'is_connected' => $player->is_connected,
+            ],
+            'room' => [
+                'code' => $player->room->code,
+                'status' => $player->room->status,
+            ],
+        ]);
+    }
+
+    public function ready(Request $request)
+    {
+        //Получаем авторизованного игрока
+        $player = $request->attributes->get('roomPlayer');
+
+        //Получаем комнату игрока
+        $room = $player->room;
+
+        //Проверяем, что игра ещё не началась
+        if ($room->status !== 'waiting') {
+            return response()->json([
+                'message' => 'Нельзя изменить готовность: игра уже началась',
+            ], 409);
+        }
+
+        //Проверяем переданное значение
+        $validated = $request->validate([
+            'is_ready' => ['required', 'boolean'],
+        ]);
+
+        //Обновляем готовность
+        $player->is_ready = $validated['is_ready'];
+        $player->save();
+
+        return response()->json([
+            'message' => 'Статус готовности обновлён',
+            'player' => [
+                'id' => $player->id,
+                'nickname' => $player->nickname,
+                'is_ready' => $player->is_ready,
+            ],
+        ]);
+    }
+
+    public function hostInfo(Request $request)
+    {
+        //Получаем комнату, найденную middleware
+        $room = $request->attributes->get('hostRoom');
+
+        return response()->json([
+            'message' => 'Авторизация ведущего успешна',
+            'room' => [
+                'id' => $room->id,
+                'code' => $room->code,
+                'host_nickname' => $room->host_nickname,
+                'mode' => $room->mode,
+                'status' => $room->status,
+            ],
+        ]);
+    }
+
+    public function start(Request $request, GameService $gameService)
+    {
+        // Получаем комнату из middleware
+        $room = $request->attributes->get('hostRoom');
+
+        // Запускаем игру
+        $game = $gameService->startGame($room);
+
+        return response()->json([
+            'message' => 'Игра успешно началась',
+            'game' => [
+                'id' => $game->id,
+                'status' => $game->status,
+                'phase' => $game->phase,
+                'round' => $game->round,
+                'players_count' => $game->players->count(),
+            ],
+        ], 201);
+    }
+
+    public function gameInfo(Request $request)
+    {
+        // Получаем авторизованного игрока
+        $player = $request->attributes->get('roomPlayer');
+
+        // Ищем активную игру в комнате
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        // Получаем участников, не загружая их роли и команды
+        $players = $game->players()
+            ->with('roomPlayer:id,nickname')
+            ->get(['id', 'room_player_id', 'is_alive']);
+
+        return response()->json([
+            'game' => [
+                'id' => $game->id,
+                'status' => $game->status,
+                'phase' => $game->phase,
+                'round' => $game->round,
+                'players_count' => $players->count(),
+                'players' => $players->map(function ($gamePlayer) {
+                    return [
+                        'id' => $gamePlayer->id,
+                        'nickname' => $gamePlayer->roomPlayer->nickname,
+                        'is_alive' => $gamePlayer->is_alive,
+                    ];
+                }),
+            ],
+        ]);
+    }
+
+    public function myGameInfo(Request $request)
+    {
+        // Получаем авторизованного игрока
+        $player = $request->attributes->get('roomPlayer');
+
+        // Ищем активную игру в комнате
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        // Находим игровую запись именно этого игрока
+        $gamePlayer = $game->players()
+            ->where('room_player_id', $player->id)
+            ->first(['id', 'role', 'team', 'is_alive']);
+
+        if (!$gamePlayer) {
+            return response()->json([
+                'message' => 'Вы не участвуете в этой игре',
+            ], 404);
+        }
+
+        return response()->json([
+            'player' => [
+                'role' => $gamePlayer->role,
+                'team' => $gamePlayer->team,
+                'is_alive' => $gamePlayer->is_alive,
+            ],
+        ]);
+    }
+
+    public function hostGameInfo(Request $request)
+    {
+        // Получаем комнату из middleware ведущего
+        $room = $request->attributes->get('hostRoom');
+
+        // В automatic создатель является игроком,
+        // поэтому ему нельзя показывать все роли
+        if ($room->mode !== 'moderator') {
+            return response()->json([
+                'message' => 'Полная информация об игре доступна только ведущему в режиме moderator',
+            ], 403);
+        }
+
+        // Ищем активную игру
+        $game = $room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        // Получаем всех участников вместе с их никнеймами
+        $players = $game->players()
+            ->with('roomPlayer:id,nickname')
+            ->get([
+                'id',
+                'room_player_id',
+                'role',
+                'team',
+                'is_alive',
+            ]);
+
+        return response()->json([
+            'game' => [
+                'id' => $game->id,
+                'status' => $game->status,
+                'phase' => $game->phase,
+                'round' => $game->round,
+                'players_count' => $players->count(),
+
+                'players' => $players->map(function ($gamePlayer) {
+                    return [
+                        'id' => $gamePlayer->id,
+                        'nickname' => $gamePlayer->roomPlayer->nickname,
+                        'role' => $gamePlayer->role,
+                        'team' => $gamePlayer->team,
+                        'is_alive' => $gamePlayer->is_alive,
+                    ];
+                }),
+            ],
+        ]);
+    }
+
+    public function heartbeat(Request $request)
+    {
+        // Получаем авторизованного игрока
+        $player = $request->attributes->get('roomPlayer');
+
+        // Обновляем время последней активности
+        $player->last_seen_at = now();
+
+        // Если игрок возвращается после отключения,
+        // восстанавливаем подключение
+        $player->is_connected = true;
+        $player->disconnected_at = null;
+
+        $player->save();
+
+        return response()->json([
+            'message' => 'Сигнал активности получен',
+            'player' => [
+                'id' => $player->id,
+                'nickname' => $player->nickname,
+                'is_connected' => $player->is_connected,
+                'last_seen_at' => $player->last_seen_at,
+            ],
+        ]);
+    }
+
+    public function vote(
+        Request $request,
+        VotingService $votingService
+    ) {
+        // Получаем авторизованного игрока
+        $player = $request->attributes->get('roomPlayer');
+
+        // Проверяем переданные данные
+        $validated = $request->validate([
+            'target_id' => ['present', 'nullable', 'integer'],
+        ]);
+
+        // Получаем активную игру комнаты
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        // Находим игровую запись текущего игрока
+        $gamePlayer = $game->players()
+            ->where('room_player_id', $player->id)
+            ->first();
+
+        if (!$gamePlayer) {
+            return response()->json([
+                'message' => 'Вы не участвуете в этой игре',
+            ], 404);
+        }
+
+        // Передаём голос в сервис
+        $vote = $votingService->castVote(
+            $game,
+            $gamePlayer,
+            $validated['target_id']
+        );
+
+        return response()->json([
+            'message' => 'Ваш голос принят',
+            'vote' => [
+                'id' => $vote->id,
+                'target_id' => $vote->target_id,
+                'round' => $vote->round,
+            ],
+        ], 201);
+    }
+
+}

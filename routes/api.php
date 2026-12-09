@@ -1,0 +1,62 @@
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\RoomController;
+
+Route::post('/rooms', [RoomController::class, 'store']);
+
+Route::get('/rooms/{code}', [RoomController::class, 'show']);
+
+Route::post('/rooms/{code}/join', [RoomController::class, 'join']);
+
+Route::middleware('room.player')->get(
+    '/rooms/{code}/me',
+    [RoomController::class, 'me']
+);
+
+Route::middleware('room.player')->post(
+    '/rooms/{code}/reconnect',
+    [RoomController::class, 'reconnect']
+);
+
+Route::middleware('room.player')->post(
+    '/rooms/{code}/heartbeat',
+    [RoomController::class, 'heartbeat']
+);
+
+Route::middleware('room.player')->post(
+    '/rooms/{code}/ready',
+    [RoomController::class, 'ready']
+);
+
+Route::middleware('room.host')->get(
+    '/rooms/{code}/host',
+    [RoomController::class, 'hostInfo']
+);
+
+// Информация об игре для ведущего
+Route::middleware('room.host')->get(
+    '/rooms/{code}/host/game',
+    [RoomController::class, 'hostGameInfo']
+);
+
+Route::middleware('room.host')->post(
+    '/rooms/{code}/start',
+    [RoomController::class, 'start']
+);
+
+Route::middleware('room.player')->get(
+    '/rooms/{code}/game',
+    [RoomController::class, 'gameInfo']
+);
+
+Route::middleware('room.player')->get(
+    '/rooms/{code}/game/me',
+    [RoomController::class, 'myGameInfo']
+);
+
+// Отправка голоса
+Route::middleware('room.player')->post(
+    '/rooms/{code}/vote',
+    [RoomController::class, 'vote']
+);
