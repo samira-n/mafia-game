@@ -50,4 +50,19 @@ class GamePlayer extends Model
     {
         return $this->hasMany(Vote::class, 'target_id');
     }
+
+    public function mafiaProposals(): HasMany
+    {
+        return $this->hasMany(MafiaProposal::class, 'proposer_id');
+    }
+
+    public function mafiaTargets(): HasMany
+    {
+        return $this->hasMany(MafiaProposal::class, 'target_id');
+    }
+
+    public function mafiaProposalResponses(): HasMany
+    {
+        return $this->hasMany(MafiaProposalResponse::class, 'game_player_id');
+    }
 }

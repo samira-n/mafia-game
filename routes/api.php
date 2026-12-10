@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\RoomController;
+use App\Http\Controllers\Api\MafiaController;
 
 Route::post('/rooms', [RoomController::class, 'store']);
 
@@ -59,4 +60,16 @@ Route::middleware('room.player')->get(
 Route::middleware('room.player')->post(
     '/rooms/{code}/vote',
     [RoomController::class, 'vote']
+);
+
+// Предложение цели мафией
+Route::middleware('room.player')->post(
+    '/rooms/{code}/mafia/proposals',
+    [MafiaController::class, 'propose']
+);
+
+// Ответ на предложение мафии
+Route::middleware('room.player')->post(
+    '/rooms/{code}/mafia/proposals/{proposal}/respond',
+    [MafiaController::class, 'respond']
 );

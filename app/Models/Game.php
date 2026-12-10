@@ -48,4 +48,9 @@ class Game extends Model
     {
         return $this->hasMany(Vote::class);
     }
+
+    public function mafiaMeetings(): HasMany
+    {
+        return $this->hasMany(MafiaMeeting::class);
+    }
 }

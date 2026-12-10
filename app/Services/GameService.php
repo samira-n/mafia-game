@@ -176,6 +176,9 @@ class GameService
                 ]);
             }
 
+            // Создаём совещание мафии для первой ночи
+            app(MafiaMeetingService::class)->startMeeting($game);
+
             // Переводим комнату в статус игры
             $lockedRoom->status = 'playing';
             $lockedRoom->save();
