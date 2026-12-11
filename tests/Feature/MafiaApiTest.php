@@ -349,4 +349,100 @@ class MafiaApiTest extends TestCase
 
         $response->assertNotFound();
     }
+
+    public function test_living_mafia_player_can_view_meeting_state(): void
+    {
+        [$room, $game, $players, $tokens] = $this->createMafiaGame();
+
+        // Создаём предложение от первого мафиози.
+        $proposal = app(\App\Services\MafiaMeetingService::class)
+            ->proposeTarget(
+                $game->mafiaMeetings()->first(),
+                $players[0],
+                $players[3]
+            );
+
+        // Второй мафиози получает состояние совещания.
+        $response = $this->getJson(
+            "/api/rooms/{$room->code}/mafia/meeting",
+            [
+                'Authorization' => "Bearer {$tokens[1]}",
+            ]
+        );
+
+        $response->assertOk()
+            ->assertJsonPath('meeting.status', 'open')
+            ->assertJsonPath('proposal.id', $proposal->id)
+            ->assertJsonPath('proposal.target_id', $players[3]->id)
+            ->assertJsonPath('proposal.status', 'pending');
+    }
+
+    public function test_town_player_cannot_view_meeting_state(): void
+    {
+        [$room, $game, $players, $tokens] = $this->createMafiaGame();
+
+        $response = $this->getJson(
+            "/api/rooms/{$room->code}/mafia/meeting",
+            [
+                'Authorization' => "Bearer {$tokens[3]}",
+            ]
+        );
+
+        $response->assertForbidden();
+    }
+
+    public function test_eliminated_mafia_player_cannot_view_meeting_state(): void
+    {
+        [$room, $game, $players, $tokens] = $this->createMafiaGame();
+
+        // Выбывание первого мафиози.
+        $players[0]->update([
+            'is_alive' => false,
+        ]);
+
+        $response = $this->getJson(
+            "/api/rooms/{$room->code}/mafia/meeting",
+            [
+                'Authorization' => "Bearer {$tokens[0]}",
+            ]
+        );
+
+        $response->assertForbidden();
+    }
+
+    public function test_meeting_state_contains_player_nicknames_and_responses(): void
+    {
+        [$room, $game, $players, $tokens, $meeting] =
+            $this->createMafiaGame();
+
+        // Первый мафиози предлагает цель.
+        $proposal = app(MafiaMeetingService::class)
+            ->proposeTarget(
+                $meeting,
+                $players[0],
+                $players[3]
+            );
+
+        // Второй мафиози подтверждает предложение.
+        app(MafiaMeetingService::class)
+            ->respondToProposal(
+                $proposal,
+                $players[1],
+                'confirm'
+            );
+
+        // Получаем состояние совещания от третьего мафиози.
+        $response = $this->getJson(
+            "/api/rooms/{$room->code}/mafia/meeting",
+            [
+                'Authorization' => "Bearer {$tokens[2]}",
+            ]
+        );
+
+        $response->assertOk()
+            ->assertJsonPath('proposal.proposer.nickname', 'Player1')
+            ->assertJsonPath('proposal.target.nickname', 'Player4')
+            ->assertJsonPath('proposal.responses.0.nickname', 'Player2')
+            ->assertJsonPath('proposal.responses.0.response', 'confirm');
+    }
 }

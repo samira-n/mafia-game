@@ -68,6 +68,56 @@ class MafiaMeetingService
         ]);
     }
 
+    
+    /**
+     * Автоматически завершает совещание, если время вышло.
+     * Если мафия не договорилась, убийства не происходит.
+     */
+    public function closeExpiredMeeting(MafiaMeeting $meeting): MafiaMeeting
+    {
+        return DB::transaction(function () use ($meeting) {
+
+            $lockedMeeting = MafiaMeeting::query()
+                ->whereKey($meeting->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Если совещание уже завершено, ничего не делаем.
+            if ($lockedMeeting->status !== 'open') {
+                return $lockedMeeting;
+            }
+
+            // Проверяем, действительно ли время истекло.
+            if (now()->lessThan($lockedMeeting->deadline_at)) {
+                return $lockedMeeting;
+            }
+
+            // Незавершённое предложение отклоняется.
+            // Молчание не считается согласием на убийство.
+            $lastProposal = $lockedMeeting->proposals()
+                ->where('status', 'pending')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($lastProposal) {
+                $lastProposal->update([
+                    'status' => 'rejected',
+                ]);
+            }
+
+            // Завершаем совещание без убийства,
+            // если все мафиози не успели договориться.
+            $lockedMeeting->update([
+                'status' => 'completed',
+                'finished_at' => now(),
+            ]);
+
+            return $lockedMeeting->fresh();
+        });
+    }
+
+
     /**
      * Создаёт новое предложение об убийстве.
      */

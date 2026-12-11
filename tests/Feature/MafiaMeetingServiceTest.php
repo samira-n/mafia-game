@@ -8,6 +8,8 @@ use App\Services\MafiaMeetingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
+use App\Models\MafiaProposal;
+use Illuminate\Support\Carbon;
 
 class MafiaMeetingServiceTest extends TestCase
 {
@@ -156,5 +158,110 @@ class MafiaMeetingServiceTest extends TestCase
         $this->expectException(ValidationException::class);
 
         $service->startMeeting($game);
+    }
+
+    // Если время истекло, непринятое предложение автоматически принимается.
+    public function test_expired_meeting_rejects_pending_proposal(): void
+    {
+        $game = $this->createTestGame();
+
+        $service = new MafiaMeetingService();
+
+        $meeting = $service->startMeeting($game);
+
+        $mafia = $game->players()
+            ->where('team', 'mafia')
+            ->first();
+
+        $town = $game->players()
+            ->where('team', 'town')
+            ->first();
+
+        $proposal = $meeting->proposals()->create([
+            'proposer_id' => $mafia->id,
+            'target_id' => $town->id,
+            'status' => 'pending',
+        ]);
+
+        Carbon::setTestNow($meeting->deadline_at->copy()->addSecond());
+
+        $result = $service->closeExpiredMeeting($meeting);
+
+        $this->assertSame('completed', $result->status);
+        $this->assertSame('rejected', $proposal->fresh()->status);
+        $this->assertNotNull($result->finished_at);
+    }
+
+    // Если предложение отклонено, убийства не происходит.
+    public function test_expired_meeting_does_not_accept_rejected_proposal(): void
+    {
+        $game = $this->createTestGame();
+
+        $service = new MafiaMeetingService();
+
+        $meeting = $service->startMeeting($game);
+
+        $mafia = $game->players()
+            ->where('team', 'mafia')
+            ->first();
+
+        $town = $game->players()
+            ->where('team', 'town')
+            ->first();
+
+        $proposal = $meeting->proposals()->create([
+            'proposer_id' => $mafia->id,
+            'target_id' => $town->id,
+            'status' => 'rejected',
+        ]);
+
+        Carbon::setTestNow($meeting->deadline_at->copy()->addSecond());
+
+        $result = $service->closeExpiredMeeting($meeting);
+
+        $this->assertSame('completed', $result->status);
+        $this->assertSame('rejected', $proposal->fresh()->status);
+    }
+
+    // Если предложений не было, совещание завершается без убийства.
+    public function test_expired_meeting_without_proposals_is_completed(): void
+    {
+        $game = $this->createTestGame();
+
+        $service = new MafiaMeetingService();
+
+        $meeting = $service->startMeeting($game);
+
+        Carbon::setTestNow($meeting->deadline_at->copy()->addSecond());
+
+        $result = $service->closeExpiredMeeting($meeting);
+
+        $this->assertSame('completed', $result->status);
+        $this->assertNull($result->proposals()->first());
+        $this->assertNotNull($result->finished_at);
+    }
+
+    // До истечения времени совещание остаётся открытым.
+    public function test_meeting_is_not_closed_before_deadline(): void
+    {
+        $game = $this->createTestGame();
+
+        $service = new MafiaMeetingService();
+
+        $meeting = $service->startMeeting($game);
+
+        Carbon::setTestNow($meeting->started_at->copy()->addSeconds(30));
+
+        $result = $service->closeExpiredMeeting($meeting);
+
+        $this->assertSame('open', $result->status);
+        $this->assertNull($result->finished_at);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
     }
 }

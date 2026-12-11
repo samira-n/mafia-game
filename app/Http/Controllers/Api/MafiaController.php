@@ -173,4 +173,112 @@ class MafiaController extends Controller
             ],
         ]);
     }
+
+    /**
+     * Получение состояния совещания мафии.
+     */
+    public function state(Request $request, string $code)
+    {
+        // Получаем авторизованного игрока.
+        $player = $request->attributes->get('roomPlayer');
+
+        // Получаем активную игру комнаты.
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        // Получаем игровую запись текущего игрока.
+        $gamePlayer = $game->players()
+            ->where('room_player_id', $player->id)
+            ->first();
+
+        if (!$gamePlayer) {
+            return response()->json([
+                'message' => 'Вы не участвуете в этой игре',
+            ], 404);
+        }
+
+        // Проверяем, что игрок жив и принадлежит к мафии.
+        if (!$gamePlayer->is_alive || $gamePlayer->team !== 'mafia') {
+            return response()->json([
+                'message' => 'Доступ разрешён только живым игрокам мафии',
+            ], 403);
+        }
+
+        // Получаем совещание текущего раунда.
+        $meeting = $game->mafiaMeetings()
+            ->where('round', $game->round)
+            ->first();
+
+        if (!$meeting) {
+            return response()->json([
+                'message' => 'Совещание мафии не найдено',
+            ], 404);
+        }
+
+        // Получаем последнее предложение.
+        $proposal = $meeting->proposals()
+            ->with([
+                'proposer.roomPlayer',
+                'target.roomPlayer',
+                'responses.gamePlayer.roomPlayer',
+            ])
+            ->latest('id')
+            ->first();
+
+        // Вычисляем оставшееся время.
+        $remainingSeconds = 0;
+
+        if ($meeting->status === 'open') {
+            $remainingSeconds = max(
+                0,
+                now()->diffInSeconds($meeting->deadline_at, false)
+            );
+        }
+
+        return response()->json([
+            'meeting' => [
+                'id' => $meeting->id,
+                'status' => $meeting->status,
+                'started_at' => $meeting->started_at,
+                'deadline_at' => $meeting->deadline_at,
+                'remaining_seconds' => $remainingSeconds,
+            ],
+
+            'proposal' => $proposal ? [
+                'id' => $proposal->id,
+
+                'proposer_id' => $proposal->proposer_id,
+                'target_id' => $proposal->target_id,
+
+                'proposer' => [
+                    'id' => $proposal->proposer_id,
+                    'nickname' => $proposal->proposer->roomPlayer->nickname,
+                ],
+
+                'target' => [
+                    'id' => $proposal->target_id,
+                    'nickname' => $proposal->target->roomPlayer->nickname,
+                ],
+
+                'status' => $proposal->status,
+
+                'responses' => $proposal->responses->map(function ($response) {
+                    return [
+                        'game_player_id' => $response->game_player_id,
+                        'nickname' => $response->gamePlayer->roomPlayer->nickname,
+                        'response' => $response->response,
+                        'responded_at' => $response->responded_at,
+                    ];
+                })->values(),
+            ] : null,
+        ]);
+    }
 }

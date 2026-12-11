@@ -11,3 +11,7 @@ Artisan::command('inspire', function () {
 Schedule::command('players:check-connections')
     ->everyMinute()
     ->withoutOverlapping();
+
+Schedule::command('mafia:close-expired-meetings')
+    ->everyMinute()
+    ->withoutOverlapping();

@@ -3,6 +3,8 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\RoomController;
 use App\Http\Controllers\Api\MafiaController;
+use App\Http\Controllers\Api\DoctorController;
+use App\Http\Controllers\Api\CommissionerController;
 
 Route::post('/rooms', [RoomController::class, 'store']);
 
@@ -72,4 +74,31 @@ Route::middleware('room.player')->post(
 Route::middleware('room.player')->post(
     '/rooms/{code}/mafia/proposals/{proposal}/respond',
     [MafiaController::class, 'respond']
+);
+
+Route::middleware('room.player')->get(
+    '/rooms/{code}/mafia/meeting',
+    [MafiaController::class, 'state']
+);
+
+// Действия доктора
+Route::middleware('room.player')->post(
+    '/rooms/{code}/doctor/save',
+    [DoctorController::class, 'save']
+);
+
+// Состояние действия доктора
+Route::middleware('room.player')->get(
+    '/rooms/{code}/doctor/state',
+    [DoctorController::class, 'state']
+);
+
+Route::middleware('room.player')->post(
+    '/rooms/{code}/commissioner/check',
+    [CommissionerController::class, 'check']
+);
+
+Route::middleware('room.player')->get(
+    '/rooms/{code}/commissioner/state',
+    [CommissionerController::class, 'state']
 );

@@ -12,6 +12,7 @@ class MafiaProposal extends Model
         'meeting_id',
         'proposer_id',
         'target_id',
+        'proposal_type',
         'status',
     ];
 
