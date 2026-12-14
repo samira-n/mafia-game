@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\MafiaMeeting;
 use App\Services\MafiaMeetingService;
+use App\Services\NightTurnService;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -12,11 +13,10 @@ use Illuminate\Console\Command;
 #[Description('Close expired mafia meetings')]
 class CloseExpiredMafiaMeetings extends Command
 {
-    /**
-     * Execute the console command.
-     */
-    public function handle(MafiaMeetingService $mafiaMeetingService): int
-    {
+    public function handle(
+        MafiaMeetingService $mafiaMeetingService,
+        NightTurnService $nightTurnService
+    ): int {
         // Находим открытые совещания, время которых истекло.
         $meetings = MafiaMeeting::query()
             ->where('status', 'open')
@@ -26,9 +26,17 @@ class CloseExpiredMafiaMeetings extends Command
         $closedCount = 0;
 
         foreach ($meetings as $meeting) {
-            $mafiaMeetingService->closeExpiredMeeting($meeting);
+            // Закрываем просроченное совещание.
+            $meeting = $mafiaMeetingService->closeExpiredMeeting($meeting);
+
+            if ($meeting->status !== 'completed') {
+                continue;
+            }
 
             $closedCount++;
+
+            // Передаём ход следующей роли.
+            $nightTurnService->afterMafiaMeeting($meeting->game);
         }
 
         $this->info("Завершено совещаний: {$closedCount}");

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\NightActionService;
 use Illuminate\Http\Request;
+use App\Services\NightResolutionService;
 
 class CommissionerController extends Controller
 {
@@ -13,7 +14,8 @@ class CommissionerController extends Controller
      */
     public function check(
         Request $request,
-        NightActionService $nightActionService
+        NightActionService $nightActionService,
+        NightResolutionService $nightResolutionService
     ) {
         $roomPlayer = $request->attributes->get('roomPlayer');
 
@@ -52,14 +54,25 @@ class CommissionerController extends Controller
             ], 404);
         }
 
+        // Сохраняем действие комиссара.
         $action = $nightActionService->submitCommissionerCheck(
             $game,
             $commissioner,
             $target
         );
 
+        // Проверяем, можно ли завершить ночь.
+        $nightResolved = false;
+
+        if ($nightResolutionService->canResolveNight($game)) {
+            $nightResolutionService->resolveNight($game);
+            $nightResolved = true;
+        }
+
         return response()->json([
             'message' => 'Проверка игрока выполнена',
+            'night_resolved' => $nightResolved,
+
             'action' => [
                 'id' => $action->id,
                 'target_id' => $action->target_id,

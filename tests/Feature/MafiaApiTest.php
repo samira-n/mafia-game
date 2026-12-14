@@ -124,6 +124,43 @@ class MafiaApiTest extends TestCase
         ]);
     }
 
+    /**
+     * Мафия может предложить никого не убивать.
+     */
+    public function test_mafia_player_can_propose_no_kill(): void
+    {
+        [$room, $game, $players, $tokens] =
+            $this->createMafiaGame();
+
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/mafia/proposals",
+            [
+                'proposal_type' => 'no_kill',
+            ],
+            [
+                'Authorization' => "Bearer {$tokens[0]}",
+            ]
+        );
+
+        $response->assertCreated()
+            ->assertJson([
+                'message' => 'Предложение успешно создано',
+                'proposal' => [
+                    'proposer_id' => $players[0]->id,
+                    'proposal_type' => 'no_kill',
+                    'target_id' => null,
+                    'status' => 'pending',
+                ],
+            ]);
+
+        $this->assertDatabaseHas('mafia_proposals', [
+            'meeting_id' => $game->mafiaMeetings()->first()->id,
+            'proposer_id' => $players[0]->id,
+            'proposal_type' => 'no_kill',
+            'target_id' => null,
+            'status' => 'pending',
+        ]);
+    }
 
     /**
      * Мирный житель не может предложить цель.
@@ -374,6 +411,37 @@ class MafiaApiTest extends TestCase
             ->assertJsonPath('meeting.status', 'open')
             ->assertJsonPath('proposal.id', $proposal->id)
             ->assertJsonPath('proposal.target_id', $players[3]->id)
+            ->assertJsonPath('proposal.status', 'pending');
+    }
+
+    /**
+     * Состояние совещания корректно возвращает предложение no_kill.
+     */
+    public function test_meeting_state_returns_no_kill_proposal(): void
+    {
+        [$room, $game, $players, $tokens, $meeting] =
+            $this->createMafiaGame();
+
+        // Первый мафиози предлагает никого не убивать.
+        $proposal = app(MafiaMeetingService::class)
+            ->proposeNoKill(
+                $meeting,
+                $players[0]
+            );
+
+        // Второй мафиози получает состояние совещания.
+        $response = $this->getJson(
+            "/api/rooms/{$room->code}/mafia/meeting",
+            [
+                'Authorization' => "Bearer {$tokens[1]}",
+            ]
+        );
+
+        $response->assertOk()
+            ->assertJsonPath('proposal.id', $proposal->id)
+            ->assertJsonPath('proposal.proposal_type', 'no_kill')
+            ->assertJsonPath('proposal.target_id', null)
+            ->assertJsonPath('proposal.target', null)
             ->assertJsonPath('proposal.status', 'pending');
     }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GamePlayer;
 use App\Services\NightActionService;
 use Illuminate\Http\Request;
+use App\Services\NightResolutionService;
 
 class DoctorController extends Controller
 {
@@ -14,7 +15,8 @@ class DoctorController extends Controller
      */
     public function save(
         Request $request,
-        NightActionService $nightActionService
+        NightActionService $nightActionService,
+        NightResolutionService $nightResolutionService
     ) {
         // Получаем авторизованного игрока.
         $roomPlayer = $request->attributes->get('roomPlayer');
@@ -58,15 +60,24 @@ class DoctorController extends Controller
             ], 404);
         }
 
-        // Передаём действие сервису.
+        // Сохраняем действие доктора.
         $action = $nightActionService->submitDoctorSave(
             $game,
             $doctor,
             $target
         );
 
+        // Проверяем, можно ли завершить ночь.
+        $nightResolved = false;
+
+        if ($nightResolutionService->canResolveNight($game)) {
+            $nightResolutionService->resolveNight($game);
+            $nightResolved = true;
+        }
+
         return response()->json([
             'message' => 'Вы выбрали игрока для лечения',
+            'night_resolved' => $nightResolved,
 
             'action' => [
                 'id' => $action->id,

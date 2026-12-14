@@ -12,6 +12,7 @@ class Game extends Model
         'room_id',
         'status',
         'phase',
+        'night_step',
         'round',
         'winner',
         'started_at',

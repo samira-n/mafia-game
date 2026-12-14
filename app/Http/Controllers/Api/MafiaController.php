@@ -7,6 +7,7 @@ use App\Models\MafiaMeeting;
 use App\Models\MafiaProposal;
 use App\Services\MafiaMeetingService;
 use Illuminate\Http\Request;
+use App\Services\NightTurnService;
 
 class MafiaController extends Controller
 {
@@ -15,14 +16,21 @@ class MafiaController extends Controller
      */
     public function propose(
         Request $request,
-        MafiaMeetingService $mafiaMeetingService
+        MafiaMeetingService $mafiaMeetingService,
+        NightTurnService $nightTurnService
     ) {
         // Получаем авторизованного игрока.
         $player = $request->attributes->get('roomPlayer');
 
         // Проверяем входящие данные.
         $validated = $request->validate([
-            'target_id' => ['required', 'integer'],
+            'proposal_type' => ['sometimes', 'required', 'in:kill,no_kill'],
+            'target_id' => [
+                'nullable',
+                'integer',
+                'required_unless:proposal_type,no_kill',
+                'prohibited_if:proposal_type,no_kill',
+            ],
         ]);
 
         // Получаем активную игру комнаты.
@@ -59,30 +67,56 @@ class MafiaController extends Controller
             ], 404);
         }
 
-        // Находим выбранную цель внутри этой игры.
-        $target = $game->players()
-            ->whereKey($validated['target_id'])
-            ->first();
+        // Определяем тип предложения.
+        $proposalType = $validated['proposal_type'] ?? 'kill';
 
-        if (!$target) {
-            return response()->json([
-                'message' => 'Игрок не найден',
-            ], 404);
+        // Создаём предложение в зависимости от типа.
+        if ($proposalType === 'no_kill') {
+            $proposal = $mafiaMeetingService->proposeNoKill(
+                $meeting,
+                $gamePlayer
+            );
+        } else {
+            // Находим выбранную цель внутри этой игры.
+            $target = $game->players()
+                ->whereKey($validated['target_id'])
+                ->first();
+
+            if (!$target) {
+                return response()->json([
+                    'message' => 'Игрок не найден',
+                ], 404);
+            }
+
+            $proposal = $mafiaMeetingService->proposeTarget(
+                $meeting,
+                $gamePlayer,
+                $target
+            );
         }
 
-        // Передаём создание предложения сервису.
-        $proposal = $mafiaMeetingService->proposeTarget(
-            $meeting,
-            $gamePlayer,
-            $target
-        );
+        // Проверяем, завершилось ли совещание мафии.
+        $meeting->refresh();
+
+        if ($meeting->status === 'completed') {
+            $nightTurnService->afterMafiaMeeting($game);
+        }
+
+        // Получаем актуальное состояние игры.
+        $game->refresh();
+
+        $nightResolved = $game->status === 'finished'
+            || $game->phase !== 'night';
 
         return response()->json([
             'message' => 'Предложение успешно создано',
+            'night_resolved' => $nightResolved,
+            'night_step' => $game->night_step,
 
             'proposal' => [
                 'id' => $proposal->id,
                 'proposer_id' => $proposal->proposer_id,
+                'proposal_type' => $proposal->proposal_type,
                 'target_id' => $proposal->target_id,
                 'status' => $proposal->status,
             ],
@@ -97,7 +131,8 @@ class MafiaController extends Controller
         Request $request,
         string $code,
         string $proposal,
-        MafiaMeetingService $service
+        MafiaMeetingService $service,
+        NightTurnService $nightTurnService
     ) {
         // Получаем авторизованного игрока.
         $player = $request->attributes->get('roomPlayer');
@@ -157,11 +192,28 @@ class MafiaController extends Controller
             $result->meeting_id
         );
 
+        // Если все мафиози подтвердили предложение,
+        // совещание завершается и начинается следующий ход.
+        $meeting->refresh();
+
+        if ($meeting->status === 'completed') {
+            $nightTurnService->afterMafiaMeeting($game);
+        }
+
+        // Получаем актуальное состояние игры.
+        $game->refresh();
+
+        $nightResolved = $game->status === 'finished'
+            || $game->phase !== 'night';
+
         return response()->json([
             'message' => 'Ваш ответ принят',
+            'night_resolved' => $nightResolved,
+            'night_step' => $game->night_step,
 
             'proposal' => [
                 'id' => $result->id,
+                'proposal_type' => $result->proposal_type,
                 'target_id' => $result->target_id,
                 'status' => $result->status,
             ],
@@ -244,6 +296,8 @@ class MafiaController extends Controller
         }
 
         return response()->json([
+            'night_step' => $game->night_step,
+
             'meeting' => [
                 'id' => $meeting->id,
                 'status' => $meeting->status,
@@ -256,6 +310,7 @@ class MafiaController extends Controller
                 'id' => $proposal->id,
 
                 'proposer_id' => $proposal->proposer_id,
+                'proposal_type' => $proposal->proposal_type,
                 'target_id' => $proposal->target_id,
 
                 'proposer' => [
@@ -263,10 +318,10 @@ class MafiaController extends Controller
                     'nickname' => $proposal->proposer->roomPlayer->nickname,
                 ],
 
-                'target' => [
+                'target' => $proposal->target ? [
                     'id' => $proposal->target_id,
                     'nickname' => $proposal->target->roomPlayer->nickname,
-                ],
+                ] : null,
 
                 'status' => $proposal->status,
 

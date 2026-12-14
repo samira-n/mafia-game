@@ -99,6 +99,150 @@ class MafiaProposalTest extends TestCase
         ]);
     }
 
+
+    public function test_mafia_player_can_propose_no_kill(): void
+    {
+        $game = $this->createTestGame();
+
+        $meeting = $this->createMeeting($game);
+
+        $mafia = $game->players()
+            ->where('team', 'mafia')
+            ->first();
+
+        $proposal = app(MafiaMeetingService::class)
+            ->proposeNoKill($meeting, $mafia);
+
+        $this->assertDatabaseHas('mafia_proposals', [
+            'id' => $proposal->id,
+            'meeting_id' => $meeting->id,
+            'proposer_id' => $mafia->id,
+            'target_id' => null,
+            'proposal_type' => 'no_kill',
+            'status' => 'pending',
+        ]);
+    }
+
+
+    public function test_no_kill_proposal_is_accepted_after_all_mafia_confirm(): void
+    {
+        $game = $this->createTestGame();
+
+        $meeting = $this->createMeeting($game);
+
+        $mafiaPlayers = $game->players()
+            ->where('team', 'mafia')
+            ->get();
+
+        $service = app(MafiaMeetingService::class);
+
+        $proposal = $service->proposeNoKill(
+            $meeting,
+            $mafiaPlayers[0]
+        );
+
+        $service->respondToProposal(
+            $proposal,
+            $mafiaPlayers[1],
+            'confirm'
+        );
+
+        $this->assertDatabaseHas('mafia_proposals', [
+            'id' => $proposal->id,
+            'proposal_type' => 'no_kill',
+            'target_id' => null,
+            'status' => 'accepted',
+        ]);
+
+        $this->assertDatabaseHas('mafia_meetings', [
+            'id' => $meeting->id,
+            'status' => 'completed',
+        ]);
+    }
+
+
+    public function test_no_kill_proposal_can_be_rejected(): void
+    {
+        $game = $this->createTestGame(mafiaCount: 3);
+
+        $meeting = $this->createMeeting($game);
+
+        $mafiaPlayers = $game->players()
+            ->where('team', 'mafia')
+            ->get();
+
+        $service = app(MafiaMeetingService::class);
+
+        $proposal = $service->proposeNoKill(
+            $meeting,
+            $mafiaPlayers[0]
+        );
+
+        $service->respondToProposal(
+            $proposal,
+            $mafiaPlayers[1],
+            'reject'
+        );
+
+        $this->assertDatabaseHas('mafia_proposals', [
+            'id' => $proposal->id,
+            'status' => 'rejected',
+        ]);
+
+        $this->assertDatabaseHas('mafia_meetings', [
+            'id' => $meeting->id,
+            'status' => 'open',
+        ]);
+    }
+
+
+    public function test_only_rejector_can_make_next_no_kill_proposal(): void
+    {
+        $game = $this->createTestGame(mafiaCount: 3);
+
+        $meeting = $this->createMeeting($game);
+
+        $mafiaPlayers = $game->players()
+            ->where('team', 'mafia')
+            ->get();
+
+        $service = app(MafiaMeetingService::class);
+
+        $proposal = $service->proposeNoKill(
+            $meeting,
+            $mafiaPlayers[0]
+        );
+
+        $service->respondToProposal(
+            $proposal,
+            $mafiaPlayers[1],
+            'reject'
+        );
+
+        // Третий мафиози не отклонял предложение.
+        // Он не может создать следующее.
+        try {
+            $service->proposeNoKill(
+                $meeting,
+                $mafiaPlayers[2]
+            );
+
+            $this->fail('Другой мафиози не должен создавать предложение.');
+        } catch (ValidationException $exception) {
+            $this->assertTrue(true);
+        }
+
+        // Отклонивший предложение может создать новое.
+        $nextProposal = $service->proposeNoKill(
+            $meeting,
+            $mafiaPlayers[1]
+        );
+
+        $this->assertSame('no_kill', $nextProposal->proposal_type);
+        $this->assertSame('pending', $nextProposal->status);
+        $this->assertSame($mafiaPlayers[1]->id, $nextProposal->proposer_id);
+    }
+
     public function test_town_player_cannot_propose_target(): void
     {
         $game = $this->createTestGame();

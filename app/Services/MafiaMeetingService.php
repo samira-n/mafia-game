@@ -119,6 +119,137 @@ class MafiaMeetingService
 
 
     /**
+     * Создаёт предложение не убивать никого этой ночью.
+     */
+    public function proposeNoKill(
+        MafiaMeeting $meeting,
+        GamePlayer $proposer
+    ): MafiaProposal {
+        return DB::transaction(function () use ($meeting, $proposer) {
+
+            // Блокируем совещание.
+            $lockedMeeting = MafiaMeeting::query()
+                ->whereKey($meeting->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Проверяем состояние совещания.
+            if ($lockedMeeting->status !== 'open') {
+                throw ValidationException::withMessages([
+                    'meeting' => 'Совещание уже завершено.',
+                ]);
+            }
+
+            // Проверяем таймер.
+            if (now()->greaterThanOrEqualTo($lockedMeeting->deadline_at)) {
+                throw ValidationException::withMessages([
+                    'meeting' => 'Время совещания истекло.',
+                ]);
+            }
+
+            // Получаем игру.
+            $game = $lockedMeeting->game()->firstOrFail();
+
+            if (
+                $game->status !== 'active' ||
+                $game->phase !== 'night' ||
+                $game->round !== $lockedMeeting->round
+            ) {
+                throw ValidationException::withMessages([
+                    'meeting' => 'Сейчас нельзя создавать предложение.',
+                ]);
+            }
+
+            // Проверяем инициатора.
+            $proposer = GamePlayer::query()
+                ->whereKey($proposer->id)
+                ->where('game_id', $game->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (
+                !$proposer ||
+                !$proposer->is_alive ||
+                $proposer->team !== 'mafia'
+            ) {
+                throw ValidationException::withMessages([
+                    'proposer' => 'Предложение может создать только живой мафиози.',
+                ]);
+            }
+
+            // Получаем последнее предложение.
+            $lastProposal = $lockedMeeting->proposals()
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($lastProposal && $lastProposal->status === 'pending') {
+                throw ValidationException::withMessages([
+                    'proposal' => 'Предыдущее предложение ещё не разрешено.',
+                ]);
+            }
+
+            // После отклонения новое предложение может создать
+            // только игрок, который его отклонил.
+            if ($lastProposal && $lastProposal->status === 'rejected') {
+
+                $rejectorId = $lastProposal->responses()
+                    ->where('response', 'reject')
+                    ->value('game_player_id');
+
+                if ((int) $proposer->id !== (int) $rejectorId) {
+                    throw ValidationException::withMessages([
+                        'proposer' => 'Новое предложение может создать только игрок, отклонивший предыдущее.',
+                    ]);
+                }
+            }
+
+            // Если предыдущее предложение не было отклонено,
+            // создавать новое нельзя.
+            if (
+                $lastProposal &&
+                $lastProposal->status !== 'rejected'
+            ) {
+                throw ValidationException::withMessages([
+                    'proposal' => 'Невозможно создать новое предложение.',
+                ]);
+            }
+
+            // Создаём предложение никого не убивать.
+            $proposal = $lockedMeeting->proposals()->create([
+                'proposer_id' => $proposer->id,
+                'target_id' => null,
+                'proposal_type' => 'no_kill',
+                'status' => 'pending',
+            ]);
+
+            // Считаем количество живых мафиози.
+            $aliveMafiaCount = $game->players()
+                ->where('is_alive', true)
+                ->where('team', 'mafia')
+                ->count();
+
+            // Если остался только один мафиози,
+            // предложение автоматически принимается.
+            if ($aliveMafiaCount === 1) {
+
+                $proposal->update([
+                    'status' => 'accepted',
+                ]);
+
+                $lockedMeeting->update([
+                    'status' => 'completed',
+                    'finished_at' => now(),
+                ]);
+            }
+
+            return $proposal;
+        });
+    }
+
+
+
+    /**
      * Создаёт новое предложение об убийстве.
      */
     public function proposeTarget(

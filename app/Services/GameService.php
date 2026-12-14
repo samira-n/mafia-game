@@ -154,10 +154,11 @@ class GameService
             // Формируем случайное распределение ролей
             $roles = $this->getRoles($players->count());
 
-            // Создаём игровую сессию
+             // Создаём игровую сессию
             $game = $lockedRoom->games()->create([
                 'status' => 'active',
                 'phase' => 'night',
+                'night_step' => 'mafia',
                 'round' => 1,
                 'started_at' => now(),
                 'phase_started_at' => now(),
