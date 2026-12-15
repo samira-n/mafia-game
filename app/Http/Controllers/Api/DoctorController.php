@@ -6,7 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GamePlayer;
 use App\Services\NightActionService;
 use Illuminate\Http\Request;
-use App\Services\NightResolutionService;
+use App\Services\NightTurnService;
 
 class DoctorController extends Controller
 {
@@ -16,7 +16,7 @@ class DoctorController extends Controller
     public function save(
         Request $request,
         NightActionService $nightActionService,
-        NightResolutionService $nightResolutionService
+        NightTurnService $nightTurnService
     ) {
         // Получаем авторизованного игрока.
         $roomPlayer = $request->attributes->get('roomPlayer');
@@ -67,13 +67,14 @@ class DoctorController extends Controller
             $target
         );
 
-        // Проверяем, можно ли завершить ночь.
-        $nightResolved = false;
+        // Передаём ход следующему этапу ночи.
+        $nightTurnService->afterDoctorAction($game);
 
-        if ($nightResolutionService->canResolveNight($game)) {
-            $nightResolutionService->resolveNight($game);
-            $nightResolved = true;
-        }
+        // Получаем актуальное состояние игры.
+        $game->refresh();
+
+        $nightResolved = $game->status === 'finished'
+            || $game->phase !== 'night';
 
         return response()->json([
             'message' => 'Вы выбрали игрока для лечения',
@@ -138,6 +139,7 @@ class DoctorController extends Controller
             'game' => [
                 'phase' => $game->phase,
                 'round' => $game->round,
+                'night_step' => $game->night_step,
             ],
 
             'has_acted' => $action !== null,

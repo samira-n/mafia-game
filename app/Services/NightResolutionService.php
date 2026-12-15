@@ -159,6 +159,7 @@ class NightResolutionService
                     'status' => 'finished',
                     'winner' => $winner,
                     'finished_at' => now(),
+                    'night_step' => null,
                 ]);
 
                 return [
@@ -174,6 +175,7 @@ class NightResolutionService
             $lockedGame->update([
                 'phase' => 'voting',
                 'phase_started_at' => now(),
+                'night_step' => null,
             ]);
 
             return [

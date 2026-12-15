@@ -28,7 +28,8 @@ class NightTurnService
 
             if (
                 $lockedGame->status !== 'active' ||
-                $lockedGame->phase !== 'night'
+                $lockedGame->phase !== 'night' ||
+                $lockedGame->night_step !== 'mafia'
             ) {
                 return;
             }
@@ -101,6 +102,20 @@ class NightTurnService
                 ]);
             }
 
+            $doctorActed = $lockedGame->actions()
+                ->where('round', $lockedGame->round)
+                ->where('action_type', 'doctor_save')
+                ->whereHas('actor', function ($query) {
+                    $query->where('role', 'doctor');
+                })
+                ->exists();
+
+            if (!$doctorActed) {
+                throw ValidationException::withMessages([
+                    'night_step' => 'Доктор ещё не выполнил своё действие.',
+                ]);
+            }
+
             // Проверяем наличие живого комиссара.
             $hasCommissioner = $lockedGame->players()
                 ->where('role', 'commissioner')
@@ -117,6 +132,7 @@ class NightTurnService
 
             // Если комиссара нет, завершаем ночь.
             $this->resolveNight($lockedGame);
+
         });
     }
 
@@ -142,13 +158,25 @@ class NightTurnService
                 ]);
             }
 
+            $commissionerActed = $lockedGame->actions()
+                ->where('round', $lockedGame->round)
+                ->where('action_type', 'commissioner_check')
+                ->whereHas('actor', function ($query) {
+                    $query->where('role', 'commissioner')
+                        ->where('is_alive', true);
+                })
+                ->exists();
+
+            if (!$commissionerActed) {
+                throw ValidationException::withMessages([
+                    'night_step' => 'Комиссар ещё не выполнил свою проверку.',
+                ]);
+            }
+
             $this->resolveNight($lockedGame);
         });
     }
 
-    /**
-     * Проверяет готовность и завершает ночь.
-     */
     private function resolveNight(Game $game): void
     {
         if (!$this->nightResolutionService->canResolveNight($game)) {
@@ -157,6 +185,6 @@ class NightTurnService
             ]);
         }
 
-        $this->nightResolutionService->resolveNight($game);
+        $result = $this->nightResolutionService->resolveNight($game);
     }
 }

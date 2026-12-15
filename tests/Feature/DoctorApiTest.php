@@ -8,6 +8,7 @@ use App\Models\Game;
 use App\Models\GamePlayer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use App\Services\MafiaMeetingService;
 
 class DoctorApiTest extends TestCase
 {
@@ -30,6 +31,7 @@ class DoctorApiTest extends TestCase
             'room_id' => $room->id,
             'status' => 'active',
             'phase' => 'night',
+            'night_step' => 'doctor',
             'round' => 1,
             'started_at' => now(),
             'phase_started_at' => now(),
@@ -38,7 +40,14 @@ class DoctorApiTest extends TestCase
         $players = [];
         $tokens = [];
 
-        for ($i = 1; $i <= 3; $i++) {
+        $roles = [
+            1 => ['role' => 'doctor', 'team' => 'town'],
+            2 => ['role' => 'citizen', 'team' => 'town'],
+            3 => ['role' => 'citizen', 'team' => 'town'],
+            4 => ['role' => 'mafia', 'team' => 'mafia'],
+        ];
+
+        foreach ($roles as $i => $roleData) {
             $token = "player-token-{$code}-{$i}";
 
             $roomPlayer = RoomPlayer::create([
@@ -50,19 +59,27 @@ class DoctorApiTest extends TestCase
                 'last_seen_at' => now(),
             ]);
 
-            $isDoctor = $i === 1;
-
             $gamePlayer = GamePlayer::create([
                 'game_id' => $game->id,
                 'room_player_id' => $roomPlayer->id,
-                'role' => $isDoctor ? 'doctor' : 'citizen',
-                'team' => 'town',
+                'role' => $roleData['role'],
+                'team' => $roleData['team'],
                 'is_alive' => true,
             ]);
 
             $players[] = $gamePlayer;
             $tokens[] = $token;
         }
+
+        // Создаём совещание мафии.
+        $meeting = app(MafiaMeetingService::class)
+            ->startMeeting($game);
+
+        // В тесте считаем, что мафия уже завершила совещание.
+        $meeting->update([
+            'status' => 'completed',
+            'finished_at' => now(),
+        ]);
 
         return [$room, $game, $players, $tokens];
     }
@@ -181,7 +198,7 @@ class DoctorApiTest extends TestCase
         );
 
         $response->assertOk()
-            ->assertJsonPath('game.phase', 'night')
+            ->assertJsonPath('game.phase', 'voting')
             ->assertJsonPath('game.round', 1)
             ->assertJsonPath('has_acted', true)
             ->assertJsonPath('action.target_id', $players[1]->id)

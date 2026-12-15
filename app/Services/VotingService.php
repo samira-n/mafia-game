@@ -12,7 +12,8 @@ class VotingService
 {
 
     public function __construct(
-        private GameService $gameService
+        private GameService $gameService,
+        private MafiaMeetingService $mafiaMeetingService
     ) {}
     
     public function castVote(
@@ -170,14 +171,24 @@ class VotingService
         // Если никто не получил голосов
         if ($results->isEmpty()) {
 
-            $this->advanceToNextNightIfAutomatic($lockedGame);
+            $winner = $this->gameService->checkWinner($lockedGame);
+
+            if ($winner !== null) {
+                $lockedGame->status = 'finished';
+                $lockedGame->winner = $winner;
+                $lockedGame->finished_at = now();
+                $lockedGame->night_step = null;
+                $lockedGame->save();
+            } else {
+                $this->advanceToNextNightIfAutomatic($lockedGame);
+            }
 
             return [
                 'eliminated_player_id' => null,
                 'result' => 'no_votes',
                 'votes' => $results,
-                'winner' => null,
-                'game_finished' => false,
+                'winner' => $winner,
+                'game_finished' => $winner !== null,
                 'next_phase' => $lockedGame->phase,
                 'round' => $lockedGame->round,
             ];
@@ -193,14 +204,24 @@ class VotingService
         // Если ничья — никто не выбывает
         if ($winners->count() > 1) {
 
-            $this->advanceToNextNightIfAutomatic($lockedGame);
+            $winner = $this->gameService->checkWinner($lockedGame);
+
+            if ($winner !== null) {
+                $lockedGame->status = 'finished';
+                $lockedGame->winner = $winner;
+                $lockedGame->finished_at = now();
+                $lockedGame->night_step = null;
+                $lockedGame->save();
+            } else {
+                $this->advanceToNextNightIfAutomatic($lockedGame);
+            }
 
             return [
                 'eliminated_player_id' => null,
                 'result' => 'draw',
                 'votes' => $results,
-                'winner' => null,
-                'game_finished' => false,
+                'winner' => $winner,
+                'game_finished' => $winner !== null,
                 'next_phase' => $lockedGame->phase,
                 'round' => $lockedGame->round,
             ];
@@ -225,17 +246,18 @@ class VotingService
         $eliminatedPlayer->eliminated_at = now();
         $eliminatedPlayer->save();
 
-        // Проверяем победителя
+        // Проверяем победителя.
         $winner = $this->gameService->checkWinner($lockedGame);
 
-        // Если победитель определён — завершаем игру
+        // Если победитель определён — завершаем игру.
         if ($winner !== null) {
             $lockedGame->status = 'finished';
             $lockedGame->winner = $winner;
             $lockedGame->finished_at = now();
+            $lockedGame->night_step = null;
             $lockedGame->save();
         } else {
-            // Если победителя нет — переходим к следующей ночи
+            // Если победителя нет — переходим к следующей ночи.
             $this->advanceToNextNightIfAutomatic($lockedGame);
         }
 
@@ -252,20 +274,25 @@ class VotingService
 
     private function advanceToNextNightIfAutomatic(Game $game): void
     {
-        // Получаем режим комнаты
+        // Получаем режим комнаты.
         $mode = $game->room()->value('mode');
 
-        // В режиме ведущего фазы переключаются вручную
+        // В режиме ведущего фазы переключаются вручную.
         if ($mode !== 'automatic') {
             return;
         }
 
-        // Переходим к следующей ночи
+        // Переходим к следующей ночи.
         $game->phase = 'night';
+        $game->night_step = 'mafia';
         $game->round++;
         $game->phase_started_at = now();
 
         $game->save();
+
+        // Создаём новое совещание мафии.
+        // Для него автоматически устанавливается новый таймер на 60 секунд.
+        $this->mafiaMeetingService->startMeeting($game);
     }
 
 

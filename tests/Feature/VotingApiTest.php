@@ -496,13 +496,13 @@ class VotingApiTest extends TestCase
     {
         [$room, $game, $players] = $this->createVotingGame();
 
-        // Первый игрок — мафия
+        // Первый игрок — мафия.
         $players[0]->update([
             'role' => 'mafia',
             'team' => 'mafia',
         ]);
 
-        // Первые четыре игрока голосуют против пятого
+        // Первые четыре игрока голосуют против пятого.
         for ($i = 0; $i < 4; $i++) {
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
@@ -511,13 +511,14 @@ class VotingApiTest extends TestCase
             )->assertCreated();
         }
 
-        // Пятый игрок воздерживается
+        // Пятый игрок воздерживается.
         $this->postJson(
             "/api/rooms/{$room->code}/vote",
             ['target_id' => null],
             ['Authorization' => 'Bearer player-token-5']
         )->assertCreated();
 
+        // Проверяем переход к следующей ночи.
         $this->assertDatabaseHas('games', [
             'id' => $game->id,
             'status' => 'active',
@@ -525,12 +526,39 @@ class VotingApiTest extends TestCase
             'round' => 2,
         ]);
 
+        // Проверяем создание нового совещания мафии.
+        $this->assertDatabaseHas('mafia_meetings', [
+            'game_id' => $game->id,
+            'round' => 2,
+            'status' => 'open',
+        ]);
+
+        // Проверяем, что игра ожидает ход мафии.
+        $this->assertEquals('mafia', $game->fresh()->night_step);
+
+        // Проверяем таймер нового совещания — 60 секунд.
+        $meeting = \App\Models\MafiaMeeting::where('game_id', $game->id)
+            ->where('round', 2)
+            ->firstOrFail();
+
+        $this->assertEquals(
+            60,
+            $meeting->started_at->diffInSeconds($meeting->deadline_at)
+        );
+
+        // Проверяем, что пятый игрок выбыл.
         $this->assertFalse($players[4]->fresh()->is_alive);
     }
 
     public function test_game_moves_to_next_night_after_draw(): void
     {
         [$room, $game, $players] = $this->createVotingGame();
+
+        // Первый игрок — мафия.
+        $players[0]->update([
+            'role' => 'mafia',
+            'team' => 'mafia',
+        ]);
 
         // Два голоса за пятого игрока
         foreach ([0, 1] as $index) {
@@ -574,6 +602,12 @@ class VotingApiTest extends TestCase
     {
         [$room, $game, $players] = $this->createVotingGame();
 
+        // Первый игрок — мафия.
+        $players[0]->update([
+            'role' => 'mafia',
+            'team' => 'mafia',
+        ]);
+
         foreach ($players as $index => $player) {
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
@@ -597,6 +631,12 @@ class VotingApiTest extends TestCase
     public function test_moderator_mode_does_not_automatically_advance_phase(): void
     {
         [$room, $game, $players] = $this->createVotingGame();
+
+        // Первый игрок — мафия.
+        $players[0]->update([
+            'role' => 'mafia',
+            'team' => 'mafia',
+        ]);
 
         // Переключаем комнату в режим ведущего
         $room->update([

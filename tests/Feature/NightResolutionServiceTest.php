@@ -10,6 +10,8 @@ use App\Services\MafiaMeetingService;
 use App\Services\NightResolutionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use App\Services\NightTurnService;
+use Illuminate\Validation\ValidationException;
 
 class NightResolutionServiceTest extends TestCase
 {
@@ -32,6 +34,7 @@ class NightResolutionServiceTest extends TestCase
             'room_id' => $room->id,
             'status' => 'active',
             'phase' => 'night',
+            'night_step' => 'mafia',
             'round' => 1,
             'started_at' => now(),
             'phase_started_at' => now(),
@@ -74,6 +77,103 @@ class NightResolutionServiceTest extends TestCase
             'players' => $players,
             'meeting' => $meeting,
         ];
+    }
+
+    /**
+     * После завершения совещания мафии начинается ход доктора.
+     */
+    public function test_night_turn_moves_to_doctor_after_mafia_meeting(): void
+    {
+        [
+            'game' => $game,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        // Завершаем совещание мафии.
+        $this->completeMeeting($meeting);
+
+        // Выполняем переход к следующему этапу.
+        app(NightTurnService::class)->afterMafiaMeeting($game);
+
+        $this->assertEquals(
+            'doctor',
+            $game->fresh()->night_step
+        );
+    }
+
+    /**
+     * Если доктор выбыл, его ход пропускается и начинается ход комиссара.
+     */
+    public function test_night_turn_skips_dead_doctor_and_moves_to_commissioner(): void
+    {
+        [
+            'game' => $game,
+            'players' => $players,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        // Завершаем совещание мафии.
+        $this->completeMeeting($meeting);
+
+        // Доктор выбыл.
+        $players['doctor3']->update([
+            'is_alive' => false,
+        ]);
+
+        $service = app(NightTurnService::class);
+
+        // Передаём ход после мафии.
+        $service->afterMafiaMeeting($game);
+
+        // Ход должен перейти сразу к комиссару.
+        $this->assertEquals(
+            'commissioner',
+            $game->fresh()->night_step
+        );
+    }
+
+    /**
+     * Если комиссар выбыл, после действия доктора ночь завершается.
+     */
+    public function test_night_turn_skips_dead_commissioner_after_doctor_action(): void
+    {
+        [
+            'game' => $game,
+            'players' => $players,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        // Завершаем совещание мафии.
+        $this->completeMeeting($meeting);
+
+        $service = app(NightTurnService::class);
+
+        // После мафии начинается ход доктора.
+        $service->afterMafiaMeeting($game);
+
+        // Комиссар выбыл.
+        $players['commissioner4']->update([
+            'is_alive' => false,
+        ]);
+
+        // Доктор выполняет действие.
+        $this->createAction(
+            $game,
+            $players['doctor3'],
+            'doctor_save',
+            $players['citizen2']
+        );
+
+        $service->afterDoctorAction($game);
+        $game->refresh();
+
+        // Ночь должна завершиться, поскольку комиссара больше нет.
+        $game->refresh();
+
+        $this->assertEquals('night', $game->phase);
+        $this->assertEquals('finished', $game->status);
+        $this->assertEquals('mafia', $game->winner);
+        $this->assertNull($game->night_step);
     }
 
     /**
@@ -493,5 +593,173 @@ class NightResolutionServiceTest extends TestCase
         $service->resolveNight($game);
     }
 
-    
+    /**
+     * Повторный вызов перехода после совещания не меняет текущий этап.
+     */
+    public function test_mafia_meeting_cannot_move_game_to_doctor_twice(): void
+    {
+        [
+            'game' => $game,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        $this->completeMeeting($meeting);
+
+        $service = app(NightTurnService::class);
+
+        // Первый вызов переводит игру к доктору.
+        $service->afterMafiaMeeting($game);
+
+        $this->assertEquals('doctor', $game->fresh()->night_step);
+
+        // Имитируем переход к комиссару.
+        $game->update([
+            'night_step' => 'commissioner',
+        ]);
+
+        // Повторный вызов не должен вернуть игру к доктору.
+        $service->afterMafiaMeeting($game);
+
+        $this->assertEquals('commissioner', $game->fresh()->night_step);
+    }
+
+    /**
+     * После действия доктора начинается ход комиссара.
+     */
+    public function test_night_turn_moves_to_commissioner_after_doctor_action(): void
+    {
+        [
+            'game' => $game,
+            'players' => $players,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        $this->completeMeeting($meeting);
+
+        $service = app(NightTurnService::class);
+
+        // Начинаем ход доктора.
+        $service->afterMafiaMeeting($game);
+
+        // Доктор выполняет лечение.
+        $this->createAction(
+            $game,
+            $players['doctor3'],
+            'doctor_save',
+            $players['citizen2']
+        );
+
+        // Передаём ход комиссару.
+        $service->afterDoctorAction($game);
+
+        $this->assertEquals(
+            'commissioner',
+            $game->fresh()->night_step
+        );
+    }
+
+    /**
+     * Нельзя передать ход комиссару, если доктор ещё не выполнил действие.
+     */
+    public function test_cannot_move_to_commissioner_without_doctor_action(): void
+    {
+        [
+            'game' => $game,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        $this->completeMeeting($meeting);
+
+        $service = app(NightTurnService::class);
+
+        // Начинаем ход доктора.
+        $service->afterMafiaMeeting($game);
+
+        // Доктор ещё ничего не сделал — ожидаем ошибку.
+        $this->expectException(ValidationException::class);
+
+        $service->afterDoctorAction($game);
+    }
+
+    /**
+     * Нельзя завершить ход комиссара без его проверки.
+     */
+    public function test_cannot_finish_night_without_commissioner_action(): void
+    {
+        [
+            'game' => $game,
+            'players' => $players,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        $this->completeMeeting($meeting);
+
+        $service = app(NightTurnService::class);
+
+        // Начинаем ход доктора.
+        $service->afterMafiaMeeting($game);
+
+        // Доктор выполняет лечение.
+        $this->createAction(
+            $game,
+            $players['doctor3'],
+            'doctor_save',
+            $players['citizen2']
+        );
+
+        // Передаём ход комиссару.
+        $service->afterDoctorAction($game);
+
+        // Комиссар ещё не выполнил проверку — ожидаем ошибку.
+        $this->expectException(ValidationException::class);
+
+        $service->afterCommissionerAction($game);
+    }
+
+    /**
+     * После действий доктора и комиссара ночь завершается и начинается голосование.
+     */
+    public function test_night_finishes_after_commissioner_action(): void
+    {
+        [
+            'game' => $game,
+            'players' => $players,
+            'meeting' => $meeting,
+        ] = $this->createNight();
+
+        $this->completeMeeting($meeting);
+
+        $service = app(NightTurnService::class);
+
+        // Мафия завершила встречу — начинается ход доктора.
+        $service->afterMafiaMeeting($game);
+
+        // Доктор выполняет лечение.
+        $this->createAction(
+            $game,
+            $players['doctor3'],
+            'doctor_save',
+            $players['citizen2']
+        );
+
+        // Начинается ход комиссара.
+        $service->afterDoctorAction($game);
+
+        // Комиссар выполняет проверку.
+        $this->createAction(
+            $game,
+            $players['commissioner4'],
+            'commissioner_check',
+            $players['citizen2']
+        );
+
+        // Ночь должна завершиться.
+        $service->afterCommissionerAction($game);
+
+        $game->refresh();
+
+        $this->assertEquals('voting', $game->phase);
+        $this->assertEquals('active', $game->status);
+        $this->assertNull($game->night_step);
+    }
 }

@@ -36,6 +36,13 @@ class NightActionService
                 ]);
             }
 
+            // Проверяем, что сейчас именно ход доктора.
+            if ($lockedGame->night_step !== 'doctor') {
+                throw ValidationException::withMessages([
+                    'night_step' => 'Сейчас не ход доктора.',
+                ]);
+            }
+
             // Получаем доктора из текущей игры.
             $doctor = GamePlayer::query()
                 ->whereKey($doctor->id)
@@ -116,6 +123,13 @@ class NightActionService
             ) {
                 throw ValidationException::withMessages([
                     'game' => 'Действие комиссара доступно только ночью в активной игре.',
+                ]);
+            }
+
+            // Проверяем, что сейчас именно ход комиссара.
+            if ($lockedGame->night_step !== 'commissioner') {
+                throw ValidationException::withMessages([
+                    'night_step' => 'Сейчас не ход комиссара.',
                 ]);
             }
 

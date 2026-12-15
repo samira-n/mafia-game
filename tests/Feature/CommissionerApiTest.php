@@ -8,6 +8,7 @@ use App\Models\Game;
 use App\Models\GamePlayer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use App\Services\MafiaMeetingService;
 
 class CommissionerApiTest extends TestCase
 {
@@ -30,6 +31,7 @@ class CommissionerApiTest extends TestCase
             'room_id' => $room->id,
             'status' => 'active',
             'phase' => 'night',
+            'night_step' => 'mafia',
             'round' => 1,
             'started_at' => now(),
             'phase_started_at' => now(),
@@ -69,6 +71,34 @@ class CommissionerApiTest extends TestCase
 
             $tokens[] = $token;
         }
+
+        // 1. Создаём совещание мафии.
+        $meeting = app(MafiaMeetingService::class)
+            ->startMeeting($game);
+
+        // Считаем, что мафия завершила совещание.
+        $meeting->update([
+            'status' => 'completed',
+            'finished_at' => now(),
+        ]);
+
+        // 2. Переходим к ходу доктора.
+        $game->update([
+            'night_step' => 'doctor',
+        ]);
+
+        // Доктор уже выполнил лечение.
+        $game->actions()->create([
+            'actor_id' => $players[3]->id,
+            'target_id' => $players[4]->id,
+            'action_type' => 'doctor_save',
+            'round' => 1,
+        ]);
+
+        // 3. Теперь начинается ход комиссара.
+        $game->update([
+            'night_step' => 'commissioner',
+        ]);
 
         return [$room, $game, $players, $tokens];
     }
@@ -204,7 +234,7 @@ class CommissionerApiTest extends TestCase
             $headers
         )->assertUnprocessable();
 
-        $this->assertDatabaseCount('game_actions', 1);
+        $this->assertDatabaseCount('game_actions', 2);
     }
 
     /**
@@ -223,7 +253,7 @@ class CommissionerApiTest extends TestCase
 
         $response->assertUnprocessable();
 
-        $this->assertDatabaseCount('game_actions', 0);
+        $this->assertDatabaseCount('game_actions', 1);
     }
 
     /**

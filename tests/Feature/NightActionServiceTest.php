@@ -30,6 +30,7 @@ class NightActionServiceTest extends TestCase
         $game = $room->games()->create([
             'status' => 'active',
             'phase' => $phase,
+            'night_step' => 'doctor',
             'round' => 1,
             'started_at' => now(),
             'phase_started_at' => now(),
