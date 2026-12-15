@@ -13,5 +13,5 @@ Schedule::command('players:check-connections')
     ->withoutOverlapping();
 
 Schedule::command('mafia:close-expired-meetings')
-    ->everyMinute()
+    ->everySecond()
     ->withoutOverlapping();

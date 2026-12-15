@@ -39,7 +39,7 @@ class RoomController extends Controller
             'settings.max_players' => [
                 'sometimes',
                 'integer',
-                'min:4',
+                'min:5',
                 'max:20',
             ],
 
@@ -351,20 +351,31 @@ class RoomController extends Controller
         ], 201);
     }
 
+    
     public function gameInfo(Request $request)
     {
         // Получаем авторизованного игрока
         $player = $request->attributes->get('roomPlayer');
 
-        // Ищем активную игру в комнате
+        // Получаем последнюю игру комнаты независимо от её статуса
         $game = $player->room->games()
-            ->where('status', 'active')
             ->latest('id')
             ->first();
 
         if (!$game) {
             return response()->json([
-                'message' => 'Активная игра не найдена',
+                'message' => 'Игра не найдена',
+            ], 404);
+        }
+
+        // Проверяем, что игрок действительно участвовал в этой игре
+        $isParticipant = $game->players()
+            ->where('room_player_id', $player->id)
+            ->exists();
+
+        if (!$isParticipant) {
+            return response()->json([
+                'message' => 'Вы не участвуете в этой игре',
             ], 404);
         }
 
@@ -378,8 +389,14 @@ class RoomController extends Controller
                 'id' => $game->id,
                 'status' => $game->status,
                 'phase' => $game->phase,
+                'night_step' => $game->night_step,
                 'round' => $game->round,
+                'winner' => $game->winner,
+                'started_at' => $game->started_at,
+                'phase_started_at' => $game->phase_started_at,
+                'finished_at' => $game->finished_at,
                 'players_count' => $players->count(),
+
                 'players' => $players->map(function ($gamePlayer) {
                     return [
                         'id' => $gamePlayer->id,
@@ -390,6 +407,7 @@ class RoomController extends Controller
             ],
         ]);
     }
+
 
     public function myGameInfo(Request $request)
     {
@@ -428,6 +446,7 @@ class RoomController extends Controller
         ]);
     }
 
+    
     public function hostGameInfo(Request $request)
     {
         // Получаем комнату из middleware ведущего
@@ -441,15 +460,14 @@ class RoomController extends Controller
             ], 403);
         }
 
-        // Ищем активную игру
+        // Получаем последнюю игру независимо от статуса
         $game = $room->games()
-            ->where('status', 'active')
             ->latest('id')
             ->first();
 
         if (!$game) {
             return response()->json([
-                'message' => 'Активная игра не найдена',
+                'message' => 'Игра не найдена',
             ], 404);
         }
 
@@ -469,7 +487,12 @@ class RoomController extends Controller
                 'id' => $game->id,
                 'status' => $game->status,
                 'phase' => $game->phase,
+                'night_step' => $game->night_step,
                 'round' => $game->round,
+                'winner' => $game->winner,
+                'started_at' => $game->started_at,
+                'phase_started_at' => $game->phase_started_at,
+                'finished_at' => $game->finished_at,
                 'players_count' => $players->count(),
 
                 'players' => $players->map(function ($gamePlayer) {
@@ -484,6 +507,7 @@ class RoomController extends Controller
             ],
         ]);
     }
+
 
     public function heartbeat(Request $request)
     {

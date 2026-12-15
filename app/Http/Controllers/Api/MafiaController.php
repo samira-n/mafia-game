@@ -229,7 +229,12 @@ class MafiaController extends Controller
     /**
      * Получение состояния совещания мафии.
      */
-    public function state(Request $request, string $code)
+    public function state(
+        Request $request,
+        string $code,
+        MafiaMeetingService $mafiaMeetingService,
+        NightTurnService $nightTurnService
+    )
     {
         // Получаем авторизованного игрока.
         $player = $request->attributes->get('roomPlayer');
@@ -274,6 +279,20 @@ class MafiaController extends Controller
                 'message' => 'Совещание мафии не найдено',
             ], 404);
         }
+
+        // Проверяем, не истекло ли время собрания.
+        if ($meeting->status === 'open') {
+            $meeting = $mafiaMeetingService->closeExpiredMeeting($meeting);
+        }
+
+        // Если собрание завершено, переводим игру к следующему ночному этапу.
+        if ($meeting->status === 'completed') {
+            $nightTurnService->afterMafiaMeeting($game);
+        }
+
+        // Обновляем состояние игры и собрания.
+        $game->refresh();
+        $meeting->refresh();
 
         // Получаем последнее предложение.
         $proposal = $meeting->proposals()

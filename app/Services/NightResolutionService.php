@@ -126,12 +126,23 @@ class NightResolutionService
 
                 if ($target) {
 
-                    // Получаем действие доктора.
-                    $doctorAction = GameAction::query()
+                    // Получаем действие живого доктора текущей игры.
+                    $doctor = GamePlayer::query()
                         ->where('game_id', $lockedGame->id)
-                        ->where('action_type', 'doctor_save')
-                        ->where('round', $lockedGame->round)
+                        ->where('role', 'doctor')
+                        ->where('is_alive', true)
                         ->first();
+
+                    $doctorAction = null;
+
+                    if ($doctor) {
+                        $doctorAction = GameAction::query()
+                            ->where('game_id', $lockedGame->id)
+                            ->where('actor_id', $doctor->id)
+                            ->where('action_type', 'doctor_save')
+                            ->where('round', $lockedGame->round)
+                            ->first();
+                    }
 
                     // Если доктор спас цель мафии,
                     // убийство не происходит.
