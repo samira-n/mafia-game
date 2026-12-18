@@ -1,0 +1,612 @@
+
+<script setup>
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { roomService } from '../services/roomService';
+
+const props = defineProps({
+    roomCode: {
+        type: String,
+        required: true,
+    },
+    isHost: {
+        type: Boolean,
+        default: false,
+    },
+});
+
+const emit = defineEmits(['game-started']);
+
+const room = ref(null);
+const loading = ref(true);
+const errorMessage = ref('');
+const successMessage = ref('');
+const actionLoading = ref(false);
+
+const nickname = sessionStorage.getItem('mafia_nickname');
+const playerToken = sessionStorage.getItem('mafia_player_token');
+const hostToken = sessionStorage.getItem('mafia_host_token');
+
+const players = computed(() => room.value?.players ?? []);
+
+const currentPlayer = computed(() =>
+    players.value.find(player => player.nickname === nickname)
+);
+
+const allReady = computed(() =>
+    players.value.length > 0 &&
+    players.value.every(player => player.is_ready && player.is_connected)
+);
+
+const minPlayers = 5;
+
+const canStart = computed(() =>
+    props.isHost &&
+    players.value.length >= minPlayers &&
+    allReady.value &&
+    room.value?.status === 'waiting'
+);
+
+let refreshTimer = null;
+let heartbeatTimer = null;
+
+async function fetchRoom() {
+    try {
+        const result = await roomService.getRoom(props.roomCode);
+        room.value = result.room;
+        if (result.room.status === 'playing') {
+            emit('game-started');
+        }
+        errorMessage.value = '';
+    } catch (error) {
+        errorMessage.value =
+            error.response?.data?.message ||
+            'Не удалось получить информацию о комнате.';
+    } finally {
+        loading.value = false;
+    }
+}
+
+async function sendHeartbeat() {
+    if (!playerToken) return;
+
+    try {
+        await roomService.heartbeat(props.roomCode, playerToken);
+    } catch (error) {
+        console.error('Ошибка heartbeat:', error);
+    }
+}
+
+async function toggleReady() {
+    if (!currentPlayer.value || !playerToken || actionLoading.value) return;
+
+    actionLoading.value = true;
+    errorMessage.value = '';
+
+    try {
+        await roomService.setReady(
+            props.roomCode,
+            !currentPlayer.value.is_ready,
+            playerToken
+        );
+
+        await fetchRoom();
+    } catch (error) {
+        errorMessage.value =
+            error.response?.data?.message ||
+            'Не удалось изменить статус готовности.';
+    } finally {
+        actionLoading.value = false;
+    }
+}
+
+async function startGame() {
+    if (!canStart.value || !hostToken || actionLoading.value) return;
+
+    actionLoading.value = true;
+    errorMessage.value = '';
+    successMessage.value = '';
+
+    try {
+        await roomService.startGame(props.roomCode, hostToken);
+        successMessage.value = 'Игра успешно запущена!';
+        await fetchRoom();
+    } catch (error) {
+        errorMessage.value =
+            error.response?.data?.message ||
+            'Не удалось запустить игру.';
+    } finally {
+        actionLoading.value = false;
+    }
+}
+
+async function copyRoomCode() {
+    try {
+        await navigator.clipboard.writeText(props.roomCode);
+        successMessage.value = 'Код комнаты скопирован!';
+    } catch {
+        errorMessage.value = 'Не удалось скопировать код комнаты.';
+    }
+}
+
+onMounted(async () => {
+    await sendHeartbeat();
+    await fetchRoom();
+
+    heartbeatTimer = setInterval(sendHeartbeat, 10000);
+    refreshTimer = setInterval(fetchRoom, 5000);
+});
+
+onUnmounted(() => {
+    clearInterval(heartbeatTimer);
+    clearInterval(refreshTimer);
+});
+</script>
+
+<template>
+    <main class="lobby">
+        <header class="lobby-header">
+            <div class="lobby-logo">MAFIA</div>
+            <div class="lobby-label">ИГРОВАЯ КОМНАТА</div>
+        </header>
+
+        <section class="lobby-content">
+            <div class="lobby-heading">
+                <p class="eyebrow">ГОРОД СОБИРАЕТСЯ</p>
+                <h1>Ожидание игроков</h1>
+                <p class="subtitle">
+                    Пригласи друзей и приготовься к игре.
+                </p>
+            </div>
+
+            <div class="room-code-card">
+                <div>
+                    <span class="card-label">КОД КОМНАТЫ</span>
+                    <div class="room-code">{{ roomCode }}</div>
+                </div>
+
+                <button class="copy-button" @click="copyRoomCode">
+                    Копировать
+                </button>
+            </div>
+
+            <div v-if="loading" class="loading-message">
+                Загружаем комнату...
+            </div>
+
+            <template v-else-if="room">
+                <div class="players-heading">
+                    <div>
+                        <h2>Участники</h2>
+                        <p>Все, кто присоединился к игре</p>
+                    </div>
+
+                    <div class="players-count">
+                        {{ players.length }} / {{ room.settings?.max_players ?? 10 }}
+                    </div>
+                </div>
+
+                <div class="players-list">
+                    <div
+                        v-for="(player, index) in players"
+                        :key="player.id"
+                        class="player-card"
+                    >
+                        <div class="player-number">
+                            {{ String(index + 1).padStart(2, '0') }}
+                        </div>
+
+                        <div class="player-info">
+                            <div class="player-name">
+                                {{ player.nickname }}
+
+                                <span v-if="player.nickname === room.host_nickname"
+                                      class="host-label">
+                                    ВЕДУЩИЙ
+                                </span>
+
+                                <span v-if="player.nickname === nickname"
+                                      class="you-label">
+                                    ВЫ
+                                </span>
+                            </div>
+
+                            <div class="connection-status">
+                                <span
+                                    class="status-dot"
+                                    :class="{ connected: player.is_connected }"
+                                ></span>
+
+                                {{ player.is_connected ? 'В сети' : 'Не в сети' }}
+                            </div>
+                        </div>
+
+                        <div
+                            class="ready-status"
+                            :class="{ ready: player.is_ready }"
+                        >
+                            {{ player.is_ready ? 'ГОТОВ' : 'НЕ ГОТОВ' }}
+                        </div>
+                    </div>
+
+                    <div
+                        v-if="players.length === 0"
+                        class="empty-players"
+                    >
+                        Пока никто не присоединился.
+                    </div>
+                </div>
+
+                <div class="lobby-notice">
+                    <template v-if="players.length < minPlayers">
+                        Для начала игры необходимо минимум
+                        {{ minPlayers }} игроков.
+                    </template>
+
+                    <template v-else-if="!allReady">
+                        Ожидаем, пока все игроки будут готовы и подключены.
+                    </template>
+
+                    <template v-else>
+                        Все готовы. Можно начинать!
+                    </template>
+                </div>
+
+                <button
+                    v-if="currentPlayer && playerToken"
+                    class="main-button"
+                    :class="{ ready: currentPlayer.is_ready }"
+                    :disabled="actionLoading"
+                    @click="toggleReady"
+                >
+                    {{
+                        actionLoading
+                            ? 'Подождите...'
+                            : currentPlayer.is_ready
+                                ? 'Я не готов'
+                                : 'Я готов'
+                    }}
+                </button>
+
+                <button
+                    v-if="isHost"
+                    class="start-button"
+                    :disabled="!canStart || actionLoading"
+                    @click="startGame"
+                >
+                    {{ actionLoading ? 'Подождите...' : 'Начать игру' }}
+                </button>
+
+                <p v-if="isHost" class="host-hint">
+                    Вы создатель комнаты. Запустить игру можно,
+                    когда соберётся минимум пять игроков и все будут готовы.
+                </p>
+            </template>
+
+            <div v-if="errorMessage" class="error-message">
+                {{ errorMessage }}
+            </div>
+
+            <div v-if="successMessage" class="success-message">
+                {{ successMessage }}
+            </div>
+        </section>
+
+        <footer class="lobby-footer">
+            MAFIA — НОЧЬ ПРИХОДИТ НЕЗАМЕТНО
+        </footer>
+    </main>
+</template>
+
+<style scoped>
+.lobby {
+    min-height: 100vh;
+    padding: 32px 7%;
+    color: #eee8df;
+    background:
+        radial-gradient(ellipse at 50% 20%, #321b20 0%, transparent 55%),
+        #100e0e;
+    font-family: 'Manrope', sans-serif;
+}
+
+.lobby-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 24px;
+    border-bottom: 1px solid #ffffff18;
+}
+
+.lobby-logo {
+    color: #c6a16b;
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 32px;
+    letter-spacing: 5px;
+}
+
+.lobby-label,
+.eyebrow,
+.card-label {
+    color: #a88b6b;
+    font-size: 10px;
+    letter-spacing: 3px;
+}
+
+.lobby-content {
+    width: 100%;
+    max-width: 650px;
+    margin: 65px auto;
+}
+
+.lobby-heading {
+    margin-bottom: 35px;
+    text-align: center;
+}
+
+.eyebrow {
+    margin-bottom: 12px;
+}
+
+.lobby-heading h1 {
+    margin: 0;
+    font-family: 'Cormorant Garamond', serif;
+    font-size: clamp(38px, 6vw, 58px);
+    font-weight: 500;
+}
+
+.subtitle {
+    color: #968e89;
+    font-size: 13px;
+}
+
+.room-code-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 22px 26px;
+    border: 1px solid #b18a5745;
+    border-radius: 8px;
+    background: #ffffff06;
+}
+
+.card-label {
+    font-size: 9px;
+}
+
+.room-code {
+    margin-top: 7px;
+    color: #d7b783;
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: 7px;
+}
+
+.copy-button {
+    padding: 11px 16px;
+    border: 1px solid #b18a5760;
+    border-radius: 4px;
+    color: #d7b783;
+    background: transparent;
+    cursor: pointer;
+}
+
+.players-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 38px 0 18px;
+}
+
+.players-heading h2 {
+    margin: 0;
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 29px;
+    font-weight: 500;
+}
+
+.players-heading p {
+    margin: 4px 0 0;
+    color: #8f8883;
+    font-size: 11px;
+}
+
+.players-count {
+    color: #d7b783;
+    font-size: 15px;
+}
+
+.players-list {
+    display: grid;
+    gap: 9px;
+}
+
+.player-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 15px 18px;
+    border: 1px solid #ffffff12;
+    border-radius: 5px;
+    background: #ffffff05;
+}
+
+.player-number {
+    color: #8b6b53;
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 22px;
+}
+
+.player-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.player-name {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.host-label,
+.you-label {
+    padding: 3px 6px;
+    border-radius: 2px;
+    color: #c7a46d;
+    background: #c7a46d18;
+    font-size: 8px;
+    letter-spacing: 1px;
+}
+
+.you-label {
+    color: #aaa;
+    background: #ffffff12;
+}
+
+.connection-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 5px;
+    color: #8f8883;
+    font-size: 10px;
+}
+
+.status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #a34d4d;
+}
+
+.status-dot.connected {
+    background: #8baf82;
+}
+
+.ready-status {
+    color: #a18b7a;
+    font-size: 9px;
+    letter-spacing: 1px;
+}
+
+.ready-status.ready {
+    color: #91b58b;
+}
+
+.empty-players,
+.loading-message {
+    padding: 25px;
+    color: #968e89;
+    text-align: center;
+    font-size: 13px;
+}
+
+.lobby-notice {
+    margin: 25px 0 18px;
+    color: #b4a69a;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.7;
+}
+
+.main-button,
+.start-button {
+    width: 100%;
+    min-height: 49px;
+    margin-top: 10px;
+    border: 1px solid #a87d4d;
+    border-radius: 4px;
+    color: #e8d4b5;
+    background: #70452f;
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.main-button:hover,
+.start-button:not(:disabled):hover {
+    background: #87583a;
+}
+
+.main-button.ready {
+    border-color: #667e60;
+    background: #394b35;
+}
+
+.start-button {
+    color: #d7b783;
+    background: transparent;
+}
+
+.start-button:disabled,
+.main-button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.host-hint {
+    color: #817a75;
+    text-align: center;
+    font-size: 10px;
+    line-height: 1.7;
+}
+
+.error-message,
+.success-message {
+    margin-top: 16px;
+    text-align: center;
+    font-size: 12px;
+}
+
+.error-message {
+    color: #e47b7b;
+}
+
+.success-message {
+    color: #91b58b;
+}
+
+.lobby-footer {
+    margin-top: 80px;
+    color: #655b55;
+    text-align: center;
+    font-size: 9px;
+    letter-spacing: 3px;
+}
+
+@media (max-width: 600px) {
+    .lobby {
+        padding: 22px 18px;
+    }
+
+    .lobby-content {
+        margin: 45px auto;
+    }
+
+    .room-code-card {
+        padding: 17px;
+    }
+
+    .room-code {
+        font-size: 25px;
+        letter-spacing: 4px;
+    }
+
+    .copy-button {
+        padding: 10px;
+        font-size: 10px;
+    }
+
+    .player-card {
+        gap: 10px;
+        padding: 13px 10px;
+    }
+
+    .ready-status {
+        font-size: 8px;
+    }
+}
+</style>

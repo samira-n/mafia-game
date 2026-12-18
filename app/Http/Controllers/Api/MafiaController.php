@@ -314,8 +314,23 @@ class MafiaController extends Controller
             );
         }
 
+        // Получаем живых участников команды мафии.
+        $mafiaMembers = $game->players()
+            ->with('roomPlayer')
+            ->where('is_alive', true)
+            ->where('team', 'mafia')
+            ->get()
+            ->map(function ($member) {
+                return [
+                    'id' => $member->id,
+                    'nickname' => $member->roomPlayer->nickname,
+                ];
+            })
+            ->values();
+
         return response()->json([
             'night_step' => $game->night_step,
+            'mafia_members' => $mafiaMembers,
 
             'meeting' => [
                 'id' => $meeting->id,
