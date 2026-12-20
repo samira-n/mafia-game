@@ -11,6 +11,7 @@
         :room-code="roomCode"
         :is-host="isHost"
         @game-started="gameActive = true"
+        @left-room="handleLeftRoom"
     />
 
     <main v-else class="landing">
@@ -331,5 +332,26 @@ async function joinRoom() {
 
 function showNotice() {
     notice.value = 'Следующий шаг — подключение формы к Laravel API.';
+}
+
+function handleLeftRoom() {
+    roomActive.value = false;
+    gameActive.value = false;
+    roomCode.value = '';
+    isHost.value = false;
+
+    // Закрываем все модальные окна
+    activePanel.value = null;
+
+    // Очищаем сообщения
+    errorMessage.value = '';
+    successMessage.value = '';
+    notice.value = '';
+
+    // Сбрасываем данные формы входа
+    joinForm.value = {
+        code: '',
+        nickname: '',
+    };
 }
 </script>

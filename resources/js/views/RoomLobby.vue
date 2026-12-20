@@ -14,7 +14,7 @@ const props = defineProps({
     },
 });
 
-const emit = defineEmits(['game-started']);
+const emit = defineEmits(['game-started', 'left-room']);
 
 const room = ref(null);
 const loading = ref(true);
@@ -140,6 +140,32 @@ onUnmounted(() => {
     clearInterval(heartbeatTimer);
     clearInterval(refreshTimer);
 });
+
+async function leaveRoom() {
+    const confirmed = confirm('Вы действительно хотите покинуть комнату?');
+
+    if (!confirmed) return;
+
+    try {
+        const token = sessionStorage.getItem('mafia_player_token');
+
+        await roomService.leaveRoom(props.roomCode, token);
+
+        sessionStorage.removeItem('mafia_room_code');
+        sessionStorage.removeItem('mafia_player_token');
+        sessionStorage.removeItem('mafia_nickname');
+
+        emit('left-room');
+    } catch (error) {
+        console.error('Ошибка при выходе из комнаты:', error);
+
+        alert(
+            error.response?.data?.message ||
+            'Не удалось покинуть комнату. Попробуйте ещё раз.'
+        );
+    }
+}
+
 </script>
 
 <template>
@@ -280,6 +306,15 @@ onUnmounted(() => {
                     Вы создатель комнаты. Запустить игру можно,
                     когда соберётся минимум пять игроков и все будут готовы.
                 </p>
+
+                <button
+                    v-if="!isHost && playerToken"
+                    class="leave-button"
+                    :disabled="actionLoading"
+                    @click="leaveRoom"
+                >
+                    Покинуть комнату
+                </button>
             </template>
 
             <div v-if="errorMessage" class="error-message">
@@ -608,5 +643,30 @@ onUnmounted(() => {
     .ready-status {
         font-size: 8px;
     }
+}
+
+.leave-button {
+    display: block;
+    width: 100%;
+    margin-top: 16px;
+    padding: 14px 20px;
+    background: transparent;
+    border: 1px solid rgba(180, 60, 60, 0.45);
+    border-radius: 8px;
+    color: #c77b7b;
+    font-size: 14px;
+    cursor: pointer;
+    transition: 0.2s ease;
+}
+
+.leave-button:hover {
+    background: rgba(180, 60, 60, 0.12);
+    border-color: #b94a4a;
+    color: #e58b8b;
+}
+
+.leave-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 </style>

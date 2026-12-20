@@ -102,6 +102,7 @@ class RoomController extends Controller
                 $room->players()->create([
                     'nickname' => $validated['host_nickname'],
                     'token_hash' => hash('sha256', $playerToken),
+                    'is_host' => true,
                     'last_seen_at' => now(),
                 ]);
             }
@@ -146,7 +147,7 @@ class RoomController extends Controller
 
         // Получаем участников комнаты
         $players = $room->players()
-            ->select('id', 'nickname', 'is_ready', 'is_connected')
+            ->select('id', 'nickname', 'is_ready', 'is_connected', 'is_host')
             ->get();
 
         // Формируем ответ
@@ -595,5 +596,180 @@ class RoomController extends Controller
         ], 201);
     }
 
+    public function transferHost(Request $request)
+    {
+        // Получаем комнату из middleware ведущего
+        $room = $request->attributes->get('hostRoom');
+
+        // Проверяем переданный ID участника
+        $validated = $request->validate([
+            'target_player_id' => ['required', 'integer'],
+        ]);
+
+        $result = DB::transaction(function () use ($room, $validated) {
+            // Блокируем комнату на время передачи прав
+            $lockedRoom = Room::whereKey($room->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Передавать права можно только до начала игры
+            if ($lockedRoom->status !== 'waiting') {
+                return [
+                    'success' => false,
+                    'message' => 'Передавать права можно только до начала игры.',
+                ];
+            }
+
+            // Ищем выбранного участника
+            $player = $lockedRoom->players()
+                ->whereKey($validated['target_player_id'])
+                ->first();
+
+            if (!$player) {
+                return [
+                    'success' => false,
+                    'message' => 'Участник не найден в этой комнате.',
+                ];
+            }
+
+            // Снимаем права администратора с прежнего участника
+            $lockedRoom->players()
+                ->where('is_host', true)
+                ->update(['is_host' => false]);
+
+            // Назначаем нового администратора
+            $player->is_host = true;
+            $player->save();
+
+            // Обновляем данные администратора комнаты
+            $lockedRoom->host_nickname = $player->nickname;
+            $lockedRoom->host_token_hash = $player->token_hash;
+            $lockedRoom->save();
+
+            return [
+                'success' => true,
+                'nickname' => $player->nickname,
+            ];
+        });
+
+        if (!$result['success']) {
+            return response()->json([
+                'message' => $result['message'],
+            ], 409);
+        }
+
+        return response()->json([
+            'message' => 'Права администратора успешно переданы.',
+            'host_nickname' => $result['nickname'],
+        ]);
+    }
+
+    public function leaveHost(Request $request)
+    {
+        // Получаем комнату из middleware ведущего
+        $room = $request->attributes->get('hostRoom');
+
+        $result = DB::transaction(function () use ($room) {
+            $lockedRoom = Room::whereKey($room->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Выход ведущего возможен только до начала игры
+            if ($lockedRoom->status !== 'waiting') {
+                return [
+                    'success' => false,
+                    'message' => 'Покинуть комнату можно только до начала игры.',
+                ];
+            }
+
+            // Получаем участников, кроме текущего администратора
+            $playersQuery = $lockedRoom->players();
+
+            if ($lockedRoom->mode === 'automatic') {
+                $playersQuery->where('is_host', false);
+            }
+
+            $players = $playersQuery->get();
+
+            // Если участников больше нет — удаляем комнату
+            if ($players->isEmpty()) {
+                $lockedRoom->delete();
+
+                return [
+                    'success' => true,
+                    'room_deleted' => true,
+                ];
+            }
+
+            // Выбираем случайного нового администратора
+            $newHost = $players->random();
+
+            // Снимаем права со старого администратора
+            $lockedRoom->players()
+                ->where('is_host', true)
+                ->update(['is_host' => false]);
+
+            // Назначаем нового администратора
+            $newHost->is_host = true;
+            $newHost->save();
+
+            // Обновляем данные комнаты
+            $lockedRoom->host_nickname = $newHost->nickname;
+            $lockedRoom->host_token_hash = $newHost->token_hash;
+            $lockedRoom->save();
+
+            return [
+                'success' => true,
+                'room_deleted' => false,
+                'new_host_nickname' => $newHost->nickname,
+            ];
+        });
+
+        if (!$result['success']) {
+            return response()->json([
+                'message' => $result['message'],
+            ], 409);
+        }
+
+        return response()->json([
+            'message' => $result['room_deleted']
+                ? 'Комната удалена, так как участников не осталось.'
+                : 'Права администратора переданы новому участнику.',
+            'room_deleted' => $result['room_deleted'],
+            'new_host_nickname' => $result['new_host_nickname'] ?? null,
+        ]);
+    }
+
+    public function leave(Request $request)
+    {
+        $player = $request->attributes->get('roomPlayer');
+
+        $result = DB::transaction(function () use ($player) {
+            // Блокируем комнату, чтобы выход не пересёкся с запуском игры.
+            $room = Room::whereKey($player->room_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Удалять игрока можно только из ожидающей комнаты.
+            if ($room->status !== 'waiting') {
+                return false;
+            }
+
+            // Удаляем запись участника.
+            RoomPlayer::whereKey($player->id)->delete();
+
+            return true;
+        });
+
+        if (!$result) {
+            return response()->json([
+                'message' => 'Покинуть комнату таким способом можно только до начала игры.',
+            ], 409);
+        }
+
+        return response()->json([
+            'message' => 'Вы успешно покинули комнату.',
+        ]);
+    }
 
 }

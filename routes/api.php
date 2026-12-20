@@ -12,6 +12,11 @@ Route::get('/rooms/{code}', [RoomController::class, 'show']);
 
 Route::post('/rooms/{code}/join', [RoomController::class, 'join']);
 
+Route::middleware('room.player')->delete(
+    '/rooms/{code}/leave',
+    [RoomController::class, 'leave']
+);
+
 Route::middleware('room.player')->get(
     '/rooms/{code}/me',
     [RoomController::class, 'me']
@@ -46,6 +51,18 @@ Route::middleware('room.host')->get(
 Route::middleware('room.host')->post(
     '/rooms/{code}/start',
     [RoomController::class, 'start']
+);
+
+// Передача прав администратора другому участнику
+Route::middleware('room.host')->post(
+    '/rooms/{code}/host/transfer',
+    [RoomController::class, 'transferHost']
+);
+
+// Выход администратора из комнаты
+Route::middleware('room.host')->delete(
+    '/rooms/{code}/host/leave',
+    [RoomController::class, 'leaveHost']
 );
 
 Route::middleware('room.player')->get(
@@ -102,3 +119,5 @@ Route::middleware('room.player')->get(
     '/rooms/{code}/commissioner/state',
     [CommissionerController::class, 'state']
 );
+
+

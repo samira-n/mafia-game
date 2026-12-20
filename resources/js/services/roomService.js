@@ -22,6 +22,14 @@ export const roomService = {
         return response.data;
     },
 
+    async leaveRoom(code, token) {
+        const response = await api.delete(
+            `/rooms/${code}/leave`,
+            authHeaders(token)
+        );
+        return response.data;
+    },
+
     // Получение информации о комнате
     async getRoom(code, token = null) {
         const config = token ? authHeaders(token) : {};
@@ -61,4 +69,27 @@ export const roomService = {
 
         return response.data;
     },
+
+    // Передача прав администратора
+    async transferHost(code, targetPlayerId, hostToken) {
+        const response = await api.post(
+            `/rooms/${code}/host/transfer`,
+            { target_player_id: targetPlayerId },
+            authHeaders(hostToken)
+        );
+
+        return response.data;
+    },
+
+    // Выход администратора из комнаты
+    async leaveHostRoom(code, hostToken) {
+        const response = await api.delete(
+            `/rooms/${code}/host/leave`,
+            authHeaders(hostToken)
+        );
+
+        return response.data;
+    },
+
+    
 };

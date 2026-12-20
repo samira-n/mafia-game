@@ -49,7 +49,13 @@ class GameService
         }
 
         //Получаем игроков комнаты
-        $players = $room->players()->get([
+        $playersQuery = $room->players();
+
+        if ($room->mode === 'moderator') {
+            $playersQuery->where('is_host', false);
+        }
+
+        $players = $playersQuery->get([
             'id',
             'nickname',
             'is_ready',
@@ -147,7 +153,13 @@ class GameService
             }
 
             // Получаем игроков комнаты
-            $players = $lockedRoom->players()
+            $playersQuery = $lockedRoom->players();
+
+            if ($lockedRoom->mode === 'moderator') {
+                $playersQuery->where('is_host', false);
+            }
+
+            $players = $playersQuery
                 ->orderBy('id')
                 ->get();
 

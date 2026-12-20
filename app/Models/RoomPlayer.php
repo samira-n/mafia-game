@@ -15,6 +15,7 @@ class RoomPlayer extends Model
         'token_hash',
         'is_ready',
         'is_connected',
+        'is_host',
         'last_seen_at',
         'disconnected_at',
     ];
@@ -30,6 +31,7 @@ class RoomPlayer extends Model
         return [
             'is_ready' => 'boolean',
             'is_connected' => 'boolean',
+            'is_host' => 'boolean',
             'last_seen_at' => 'datetime',
             'disconnected_at' => 'datetime',
         ];
