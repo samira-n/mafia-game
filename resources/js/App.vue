@@ -268,7 +268,6 @@
                     <input
                         v-model="joinForm.code"
                         class="field-input code-input"
-                        placeholder="Например, CL0VZA"
                         maxlength="6"
                         @input="joinForm.code = joinForm.code.toUpperCase().replace(/[^A-Z0-9]/g, '')"
                     >
