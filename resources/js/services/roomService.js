@@ -81,6 +81,17 @@ export const roomService = {
         return response.data;
     },
 
+
+    async removePlayer(code, playerId, hostToken) {
+        const response = await api.delete(
+            `/rooms/${code}/host/players/${playerId}`,
+            authHeaders(hostToken)
+        );
+
+        return response.data;
+    },
+
+
     // Выход администратора из комнаты
     async leaveHostRoom(code, hostToken) {
         const response = await api.delete(

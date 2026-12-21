@@ -11,13 +11,19 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    roomMode: {
+        type: String,
+        default: 'automatic',
+    },
 });
 
-const playerToken = sessionStorage.getItem('mafia_player_token');
-const hostToken = sessionStorage.getItem('mafia_host_token');
+const playerToken = () => sessionStorage.getItem('mafia_player_token');
+const hostToken = () => sessionStorage.getItem('mafia_host_token');
 
 // Ведущий без токена игрока — это модератор.
-const isModerator = props.isHost && !playerToken;
+const isModerator = computed(() =>
+    props.isHost && props.roomMode === 'moderator'
+);
 
 const game = ref(null);
 const myRole = ref(null);
@@ -84,7 +90,9 @@ const winnerName = computed(() => {
 });
 
 const isMafia = computed(() => {
-    return !isModerator && myRole.value?.team === 'mafia' && isAlive.value;
+    return !isModerator.value &&
+        myRole.value?.team === 'mafia' &&
+        isAlive.value;
 });
 
 const currentPlayer = computed(() => {
@@ -135,11 +143,11 @@ async function fetchGame() {
 
         let result;
 
-        if (isModerator) {
+        if (isModerator.value) {
             result = await gameService.getHostGame(
-                props.roomCode,
-                hostToken
-            );
+            props.roomCode,
+            hostToken()
+        );
 
             const gameData = result.game ?? result;
 
@@ -148,7 +156,7 @@ async function fetchGame() {
         } else {
             result = await gameService.getGame(
                 props.roomCode,
-                playerToken
+                playerToken()
             );
 
             const gameData = result.game ?? result;
@@ -160,7 +168,7 @@ async function fetchGame() {
             if (gameData.status === 'active' && !myRole.value) {
                 const roleResult = await gameService.getMyRole(
                     props.roomCode,
-                    playerToken
+                    playerToken()
                 );
 
                 myRole.value = roleResult.player ?? null;
@@ -175,7 +183,7 @@ async function fetchGame() {
             ) {
                 const meetingResult = await gameService.getMafiaMeeting(
                     props.roomCode,
-                    playerToken
+                    playerToken()
                 );
 
                 mafiaMembers.value = meetingResult.mafia_members ?? [];
@@ -568,7 +576,10 @@ onUnmounted(() => {
                     </p>
                 </section>
 
-                <section v-if="game.status === 'active'" class="action-placeholder">
+                <section
+                    v-if="!isModerator && game.status === 'active'"
+                    class="action-placeholder"
+                >
                     <p class="eyebrow">ВАШ ХОД</p>
                     <h2>Время принимать решения</h2>
                     <p>

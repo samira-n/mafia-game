@@ -4,14 +4,17 @@
         v-if="gameActive"
         :room-code="roomCode"
         :is-host="isHost"
+        :room-mode="roomMode"
     />
 
     <RoomLobby
         v-else-if="roomActive"
         :room-code="roomCode"
         :is-host="isHost"
+        :room-mode="roomMode"
         @game-started="gameActive = true"
         @left-room="handleLeftRoom"
+        @host-changed="handleHostChanged"
     />
 
     <main v-else class="landing">
@@ -228,6 +231,7 @@ import { roomService } from './services/roomService';
 
 const roomCode = ref(sessionStorage.getItem('mafia_room_code') || '');
 const isHost = ref(!!sessionStorage.getItem('mafia_host_token'));
+const roomMode = ref(sessionStorage.getItem('mafia_room_mode') || 'automatic');
 const gameActive = ref(false);
 const roomActive = ref(
     !!roomCode.value &&
@@ -273,6 +277,9 @@ async function createRoom() {
         sessionStorage.setItem('mafia_room_code', result.room.code);
         sessionStorage.setItem('mafia_host_token', result.host_token);
 
+        sessionStorage.setItem('mafia_room_mode', result.room.mode);
+        roomMode.value = result.room.mode;
+
         // В автоматическом режиме создатель также является игроком
         if (result.player_token) {
             sessionStorage.setItem('mafia_player_token', result.player_token);
@@ -313,6 +320,10 @@ async function joinRoom() {
         sessionStorage.setItem('mafia_player_token', result.player_token);
         sessionStorage.setItem('mafia_nickname', joinForm.value.nickname.trim());
 
+        const roomResult = await roomService.getRoom(code);
+        sessionStorage.setItem('mafia_room_mode', roomResult.room.mode);
+        roomMode.value = roomResult.room.mode;
+
         roomCode.value = code;
         isHost.value = false;
         roomActive.value = true;
@@ -334,11 +345,22 @@ function showNotice() {
     notice.value = 'Следующий шаг — подключение формы к Laravel API.';
 }
 
+function handleHostChanged(value) {
+    isHost.value = value;
+}
+
 function handleLeftRoom() {
     roomActive.value = false;
     gameActive.value = false;
     roomCode.value = '';
     isHost.value = false;
+
+    sessionStorage.removeItem('mafia_room_code');
+    sessionStorage.removeItem('mafia_host_token');
+    sessionStorage.removeItem('mafia_player_token');
+    sessionStorage.removeItem('mafia_nickname');
+    sessionStorage.removeItem('mafia_room_mode');
+    roomMode.value = 'automatic';
 
     // Закрываем все модальные окна
     activePanel.value = null;

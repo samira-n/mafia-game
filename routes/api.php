@@ -59,6 +59,12 @@ Route::middleware('room.host')->post(
     [RoomController::class, 'transferHost']
 );
 
+// Удаление игрока из комнаты
+Route::middleware('room.host')->delete(
+    '/rooms/{code}/host/players/{player}',
+    [RoomController::class, 'removePlayer']
+);
+
 // Выход администратора из комнаты
 Route::middleware('room.host')->delete(
     '/rooms/{code}/host/leave',
