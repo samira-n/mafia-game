@@ -10,8 +10,6 @@ use Illuminate\Validation\ValidationException;
 class GameService
 {
     //Минимальное количество игроков для запуска
-    private const MIN_PLAYERS = 5;
-
 
     private const ROLE_DISTRIBUTION = [
         5  => ['mafia' => 1, 'don' => 0, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 2],
@@ -22,14 +20,6 @@ class GameService
         10 => ['mafia' => 2, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 5],
         11 => ['mafia' => 2, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 6],
         12 => ['mafia' => 3, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 6],
-        13 => ['mafia' => 3, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 7],
-        14 => ['mafia' => 3, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 8],
-        15 => ['mafia' => 4, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 8],
-        16 => ['mafia' => 4, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 9],
-        17 => ['mafia' => 4, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 10],
-        18 => ['mafia' => 5, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 10],
-        19 => ['mafia' => 5, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 11],
-        20 => ['mafia' => 5, 'don' => 1, 'doctor' => 1, 'commissioner' => 1, 'citizen' => 12],
     ];
 
 
@@ -68,8 +58,8 @@ class GameService
         //Получаем максимальное количество игроков из настроек
         $maxPlayers = (int) ($room->settings['max_players'] ?? 10);
 
-        //Проверяем минимальное количество игроков
-        if ($playersCount < self::MIN_PLAYERS) {
+        // Проверяем минимальное количество игроков
+        if ($playersCount < 5) {
             $errors[] = 'Для запуска необходимо минимум 5 игроков';
         }
 

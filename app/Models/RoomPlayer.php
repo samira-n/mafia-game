@@ -18,6 +18,7 @@ class RoomPlayer extends Model
         'is_host',
         'last_seen_at',
         'disconnected_at',
+        'avatar',
     ];
 
     // Скрываем токен при преобразовании модели в JSON

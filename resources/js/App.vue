@@ -79,7 +79,7 @@
                 </div>
 
                 <div class="hero-footer">
-                    <span>5–20 ИГРОКОВ</span>
+                    <span>5–12 ИГРОКОВ</span>
                     <span class="footer-divider"></span>
                     <span>ОДИН ГОРОД</span>
                     <span class="footer-divider"></span>
@@ -227,7 +227,7 @@
 
                     <label class="field-label">МАКСИМУМ ИГРОКОВ</label>
                     <select v-model.number="createForm.maxPlayers" class="field-input">
-                        <option v-for="n in 16" :key="n + 4" :value="n + 4">
+                        <option v-for="n in 8" :key="n + 4" :value="n + 4">
                             {{ n + 4 }} игроков
                         </option>
                     </select>
@@ -425,6 +425,7 @@ async function createRoom() {
     try {
         const result = await roomService.createRoom({
             host_nickname: profile.value.nickname.trim(),
+            avatar: profile.value.avatar,
             mode: createForm.value.mode,
             settings: {
                 max_players: createForm.value.maxPlayers,
@@ -472,6 +473,7 @@ async function joinRoom() {
 
         const result = await roomService.joinRoom(code, {
             nickname: profile.value.nickname.trim(),
+            avatar: profile.value.avatar,
         });
 
         sessionStorage.setItem('mafia_room_code', code);

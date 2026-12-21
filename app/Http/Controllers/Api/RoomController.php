@@ -11,6 +11,9 @@ use App\Models\RoomPlayer;
 use Illuminate\Support\Facades\DB;
 use App\Services\GameService;
 use App\Services\VotingService;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 class RoomController extends Controller
 {
@@ -26,6 +29,8 @@ class RoomController extends Controller
                 'max:20',
             ],
 
+            'avatar' => ['nullable', 'string', 'max:3000000'],
+
             'mode' => [
                 'required',
                 Rule::in(['automatic', 'moderator']),
@@ -40,7 +45,7 @@ class RoomController extends Controller
                 'sometimes',
                 'integer',
                 'min:5',
-                'max:20',
+                'max:12',
             ],
 
             'settings.voting_time' => [
@@ -80,7 +85,7 @@ class RoomController extends Controller
             $validated,
             $settings,
             $hostToken,
-            $playerToken
+            $playerToken,
         ) {
             // Генерируем уникальный код комнаты
             do {
@@ -88,6 +93,8 @@ class RoomController extends Controller
             } while (Room::where('code', $code)->exists());
 
             // Создаём комнату
+            $avatarPath = $this->storeAvatar($validated['avatar'] ?? null);
+
             $room = Room::create([
                 'code' => $code,
                 'host_nickname' => $validated['host_nickname'],
@@ -95,6 +102,7 @@ class RoomController extends Controller
                 'mode' => $validated['mode'],
                 'status' => 'waiting',
                 'settings' => $settings,
+                'host_avatar' => $avatarPath,
             ]);
 
             // В automatic создатель становится первым игроком
@@ -104,6 +112,7 @@ class RoomController extends Controller
                     'token_hash' => hash('sha256', $playerToken),
                     'is_host' => true,
                     'last_seen_at' => now(),
+                    'avatar' => $avatarPath,
                 ]);
             }
 
@@ -147,7 +156,7 @@ class RoomController extends Controller
 
         // Получаем участников комнаты
         $players = $room->players()
-            ->select('id', 'nickname', 'is_ready', 'is_connected', 'is_host')
+            ->select('id', 'nickname', 'is_ready', 'is_connected', 'is_host', 'avatar')
             ->orderBy('id', 'asc')
             ->get();
 
@@ -156,6 +165,7 @@ class RoomController extends Controller
             'room' => [
                 'code' => $room->code,
                 'host_nickname' => $room->host_nickname,
+                'host_avatar' => $room->host_avatar,
                 'mode' => $room->mode,
                 'status' => $room->status,
                 'players_count' => $players->count(),
@@ -176,6 +186,8 @@ class RoomController extends Controller
                 'min:2',
                 'max:20',
             ],
+
+            'avatar' => ['nullable', 'string', 'max:3000000'],
         ]);
 
         // 2. Ищем комнату
@@ -220,12 +232,15 @@ class RoomController extends Controller
         $playerToken = bin2hex(random_bytes(32));
 
         //Создаём участника комнаты
+        $avatarPath = $this->storeAvatar($validated['avatar'] ?? null);
+
         $player = $room->players()->create([
             'nickname' => $validated['nickname'],
             'token_hash' => hash('sha256', $playerToken),
             'is_ready' => false,
             'is_connected' => true,
             'last_seen_at' => now(),
+            'avatar' => $avatarPath,
         ]);
 
         //Возвращаем ответ
@@ -383,10 +398,14 @@ class RoomController extends Controller
 
         // Получаем участников, не загружая их роли и команды
         $players = $game->players()
-            ->with('roomPlayer:id,nickname')
+            ->with('roomPlayer:id,nickname,avatar')
             ->get(['id', 'room_player_id', 'is_alive']);
 
         return response()->json([
+            'host' => [
+                'nickname' => $player->room->host_nickname,
+                'avatar' => $player->room->host_avatar,
+            ],
             'game' => [
                 'id' => $game->id,
                 'status' => $game->status,
@@ -403,6 +422,7 @@ class RoomController extends Controller
                     return [
                         'id' => $gamePlayer->id,
                         'nickname' => $gamePlayer->roomPlayer->nickname,
+                        'avatar' => $gamePlayer->roomPlayer->avatar,
                         'is_alive' => $gamePlayer->is_alive,
                     ];
                 }),
@@ -475,7 +495,7 @@ class RoomController extends Controller
 
         // Получаем всех участников вместе с их никнеймами
         $players = $game->players()
-            ->with('roomPlayer:id,nickname')
+            ->with('roomPlayer:id,nickname,avatar')
             ->get([
                 'id',
                 'room_player_id',
@@ -485,6 +505,10 @@ class RoomController extends Controller
             ]);
 
         return response()->json([
+            'host' => [
+                'nickname' => $room->host_nickname,
+                'avatar' => $room->host_avatar,
+            ],
             'game' => [
                 'id' => $game->id,
                 'status' => $game->status,
@@ -501,6 +525,7 @@ class RoomController extends Controller
                     return [
                         'id' => $gamePlayer->id,
                         'nickname' => $gamePlayer->roomPlayer->nickname,
+                        'avatar' => $gamePlayer->roomPlayer->avatar,
                         'role' => $gamePlayer->role,
                         'team' => $gamePlayer->team,
                         'is_alive' => $gamePlayer->is_alive,
@@ -847,6 +872,70 @@ class RoomController extends Controller
         return response()->json([
             'message' => 'Вы успешно покинули комнату.',
         ]);
+    }
+
+    /**
+     * Сохраняет аватар игрока в публичное хранилище.
+     */
+    private function storeAvatar(?string $avatar): ?string
+    {
+        if (!$avatar) {
+            return null;
+        }
+
+        // Стандартные аватары уже находятся в public.
+        $defaultAvatars = [
+            '/avatars/male.png',
+            '/avatars/female.png',
+        ];
+
+        if (in_array($avatar, $defaultAvatars, true)) {
+            return $avatar;
+        }
+
+        // Проверяем формат Base64 Data URL.
+        if (!preg_match(
+            '/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/',
+            $avatar,
+            $matches
+        )) {
+            throw ValidationException::withMessages([
+                'avatar' => 'Недопустимый формат аватара.',
+            ]);
+        }
+
+        // Декодируем изображение.
+        $imageData = base64_decode($matches[2], true);
+
+        if ($imageData === false || strlen($imageData) > 2 * 1024 * 1024) {
+            throw ValidationException::withMessages([
+                'avatar' => 'Изображение не должно превышать 2 МБ.',
+            ]);
+        }
+
+        // Проверяем реальный MIME-тип изображения.
+        $imageInfo = @getimagesizefromstring($imageData);
+
+        $extensions = [
+            'image/png' => 'png',
+            'image/jpeg' => 'jpg',
+            'image/webp' => 'webp',
+        ];
+
+        $mimeType = $imageInfo['mime'] ?? null;
+
+        if (!isset($extensions[$mimeType])) {
+            throw ValidationException::withMessages([
+                'avatar' => 'Разрешены только PNG, JPEG и WEBP.',
+            ]);
+        }
+
+        // Генерируем уникальное имя и сохраняем файл.
+        $path = 'avatars/' . Str::uuid() . '.' . $extensions[$mimeType];
+
+        Storage::disk('public')->put($path, $imageData);
+
+        return $path;
     }
 
 }

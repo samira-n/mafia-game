@@ -15,6 +15,7 @@ class Room extends Model
         'mode',
         'status',
         'settings',
+        'host_avatar',
     ];
 
     protected $hidden = [

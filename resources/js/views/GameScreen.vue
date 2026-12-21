@@ -28,6 +28,34 @@ const isModerator = computed(() =>
 const game = ref(null);
 const myRole = ref(null);
 const players = ref([]);
+const host = ref(null);
+
+const playerPositions = computed(() => {
+    const count = players.value.length;
+    const topCount = Math.ceil(count / 2);
+
+    return players.value.map((player, index) => {
+        const isTop = index < topCount;
+
+        const rowIndex = isTop
+            ? index
+            : index - topCount;
+
+        const rowCount = isTop
+            ? topCount
+            : count - topCount;
+
+        const left = rowCount === 1
+            ? 50
+            : 25 + (rowIndex * 50) / (rowCount - 1);
+
+        return {
+            top: isTop ? '-10%' : '110%',
+            left: `${left}%`,
+        };
+    });
+});
+
 const loading = ref(true);
 const error = ref('');
 
@@ -151,6 +179,7 @@ async function fetchGame() {
 
             const gameData = result.game ?? result;
 
+            host.value = result.host ?? null;
             game.value = gameData;
             players.value = gameData.players ?? [];
         } else {
@@ -161,6 +190,7 @@ async function fetchGame() {
 
             const gameData = result.game ?? result;
 
+            host.value = result.host ?? null;
             game.value = gameData;
             players.value = gameData.players ?? [];
 
@@ -316,103 +346,107 @@ onUnmounted(() => {
             </div>
 
             <template v-else-if="game">
-                <section class="game-heading">
-                    <p class="eyebrow">ГОРОД ЗАСЫПАЕТ</p>
-
-                    <h1>
-                        {{ game.status === 'finished'
-                            ? 'Игра окончена'
-                            : phaseName
-                        }}
-                    </h1>
-
-                    <p v-if="game.status === 'finished'" class="phase-description">
-                        Победили: {{ winnerName }}
-                    </p>
-
-                    <p v-else class="phase-description">
-                        {{ game.phase === 'night'
-                            ? nightStepName
-                            : 'Город решает, кто покинет игру'
-                        }}
-                    </p>
-                </section>
-
-                <section class="game-stats">
-                    <div class="stat-card">
-                        <span>РАУНД</span>
-                        <strong>{{ game.round }}</strong>
+                
+                <section class="scene-topbar">
+                    <div class="scene-phase">
+                        <span class="eyebrow">ТЕКУЩАЯ ФАЗА</span>
+                        <h1>
+                            {{ game.status === 'finished'
+                                ? 'Игра окончена'
+                                : phaseName
+                            }}
+                        </h1>
+                        <span class="scene-subtitle">
+                            {{ game.status === 'finished'
+                                ? `Победили: ${winnerName}`
+                                : nightStepName || 'Город решает свою судьбу'
+                            }}
+                        </span>
                     </div>
 
-                    <div class="stat-card">
-                        <span>ИГРОКОВ</span>
-                        <strong>{{ players.length }}</strong>
+                    <div class="scene-info">
+                        <div class="scene-info-item">
+                            <span>РАУНД</span>
+                            <strong>{{ game.round }}</strong>
+                        </div>
+
+                        <div class="scene-info-item">
+                            <span>ИГРОКОВ</span>
+                            <strong>{{ players.length }}</strong>
+                        </div>
+
+                        <div class="scene-info-item">
+                            <span>В ИГРЕ</span>
+                            <strong>
+                                {{ players.filter(player => player.is_alive).length }}
+                            </strong>
+                        </div>
                     </div>
 
-                    <div class="stat-card">
-                        <span>В ИГРЕ</span>
+                    <div class="scene-role">
+                        <span>{{ isModerator ? 'ВАШ СТАТУС' : 'ВАША РОЛЬ' }}</span>
                         <strong>
-                            {{ players.filter(player => player.is_alive).length }}
+                            {{ isModerator ? 'Ведущий' : roleName }}
                         </strong>
                     </div>
                 </section>
-
-                <section v-if="isModerator" class="moderator-notice">
-                    <span class="notice-icon">✦</span>
-                    Вы играете в режиме модератора. Вам доступны роли всех участников.
-                </section>
-
-                <section v-else class="role-card">
-                    <p class="eyebrow">ВАША РОЛЬ</p>
-
-                    <h2>{{ roleName }}</h2>
-
-                    <p v-if="!isAlive" class="dead-label">
-                        Вы выбыли из игры
-                    </p>
-
-                    <p v-else class="role-description">
-                        Ваша роль — ваша главная тайна. Не раскрывайте её раньше времени.
-                    </p>
-                </section>
-
                 <section class="players-section">
-                    <div class="section-heading">
-                        <h2>Участники игры</h2>
-                        <span>{{ players.length }} игроков</span>
-                    </div>
-
-                    <div class="players-list">
-                        <div
-                            v-for="(player, index) in players"
-                            :key="player.id"
-                            class="player-row"
-                            :class="{ 'player-dead': !player.is_alive }"
-                        >
-                            <div class="player-number">
-                                {{ String(index + 1).padStart(2, '0') }}
-                            </div>
-
-                            <div class="player-details">
-                                <strong>{{ player.nickname }}</strong>
-                                <span>
-                                    {{ player.is_alive ? 'В игре' : 'Выбыл' }}
+                    <div class="game-table-area">
+                        <!-- Отдельное место ведущего -->
+                        <div v-if="isModerator && host" class="host-seat">
+                            <div class="host-avatar">
+                                <img
+                                    v-if="host.avatar"
+                                    :src="host.avatar.startsWith('avatars/') ? `/storage/${host.avatar}` : host.avatar"
+                                    :alt="`Ведущий ${host.nickname}`"
+                                >
+                                <span v-else>
+                                    {{ host.nickname?.charAt(0).toUpperCase() }}
                                 </span>
                             </div>
 
-                            <div class="player-role" v-if="isModerator">
-                                {{ roleNames[player.role] || player.role || '—' }}
-                            </div>
+                            <strong>{{ host.nickname }}</strong>
+                            <span>ВЕДУЩИЙ</span>
+                        </div>
 
+                        <!-- Игровой стол -->
+                        <div class="mafia-table">
+                            <div class="table-surface"></div>
+
+                            <!-- Игроки -->
                             <div
-                                class="player-status"
-                                :class="{ dead: !player.is_alive }"
+                                v-for="(player, index) in players"
+                                :key="player.id"
+                                class="table-player"
+                                :style="playerPositions[index]"
+                                :class="{ 'player-dead': !player.is_alive }"
                             >
-                                {{ player.is_alive ? '●' : '✕' }}
+                                <div class="player-avatar">
+                                    <img
+                                        v-if="player.avatar"
+                                        :src="player.avatar.startsWith('avatars/') ? `/storage/${player.avatar}` : player.avatar"
+                                        :alt="`Аватар ${player.nickname}`"
+                                        :class="{ 'avatar-dead': !player.is_alive }"
+                                    >
+                                    <span v-else>
+                                        {{ player.nickname.charAt(0).toUpperCase() }}
+                                    </span>
+                                </div>
+
+                                <strong>{{ player.nickname }}</strong>
+
+                                <span class="table-player-status">
+                                    {{ player.is_alive ? 'В игре' : 'Выбыл' }}
+                                </span>
+
+                                <span v-if="isModerator" class="table-player-role">
+                                    {{ roleNames[player.role] || player.role || '—' }}
+                                </span>
                             </div>
                         </div>
                     </div>
                 </section>
+
 
                 <!-- Панель мафии -->
                 <section
@@ -575,17 +609,6 @@ onUnmounted(() => {
                         {{ mafiaError }}
                     </p>
                 </section>
-
-                <section
-                    v-if="!isModerator && game.status === 'active'"
-                    class="action-placeholder"
-                >
-                    <p class="eyebrow">ВАШ ХОД</p>
-                    <h2>Время принимать решения</h2>
-                    <p>
-                        Здесь появятся действия, доступные вашей роли на текущем этапе игры.
-                    </p>
-                </section>
             </template>
         </main>
     </div>
@@ -603,11 +626,14 @@ onUnmounted(() => {
 }
 
 .game-header {
+    position: relative;
+    z-index: 10;
     height: 76px;
-    padding: 0 6%;
+    padding: 0 35px;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    background: rgba(16, 13, 14, 0.95);
     border-bottom: 1px solid rgba(201, 164, 104, 0.16);
 }
 
@@ -647,8 +673,12 @@ onUnmounted(() => {
 }
 
 .game-content {
-    width: min(900px, 90%);
-    margin: 0 auto;
+    position: relative;
+    width: 100%;
+    min-height: calc(100vh - 76px);
+    margin: 0;
+    padding: 0 35px 30px;
+    box-sizing: border-box;
 }
 
 .game-heading {
@@ -751,6 +781,152 @@ onUnmounted(() => {
     margin-top: 35px;
 }
 
+
+.game-table-area {
+    position: relative;
+    width: 100%;
+    padding: 10px 0 20px;
+    margin: 150px auto 30px;
+}
+
+.mafia-table {
+    position: relative;
+    width: 100%;
+    height: 540px;
+    margin: 0 auto;
+}
+
+.table-surface {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 64%;
+    height: 74%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    border-radius: 35px;
+    background:
+        radial-gradient(ellipse at center, rgba(111, 54, 38, 0.9), rgba(43, 22, 20, 0.98) 70%),
+        #321b18;
+    border: 8px solid #39251e;
+    box-shadow:
+        0 0 0 2px rgba(181, 139, 84, 0.55),
+        0 15px 35px rgba(0, 0, 0, 0.55),
+        inset 0 0 35px rgba(0, 0, 0, 0.5);
+}
+
+.table-surface span {
+    color: #d5b477;
+    font-family: Georgia, serif;
+    font-size: clamp(17px, 3vw, 27px);
+    letter-spacing: 4px;
+}
+
+.table-surface small {
+    color: rgba(213, 180, 119, 0.55);
+    font-size: 8px;
+    letter-spacing: 3px;
+}
+
+.table-player {
+    position: absolute;
+    z-index: 2;
+    width: 125px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    text-align: center;
+    transform: translate(-50%, -50%);
+}
+
+.table-player .player-avatar {
+    width: 100px;
+    height: 100px;
+    border-radius: 8px;
+    border: 2px solid rgba(201, 164, 104, 0.8);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+
+.table-player strong {
+    max-width: 110px;
+    overflow: hidden;
+    color: #f2e9df;
+    font-size: 12px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.table-player-status {
+    color: #91aa7c;
+    font-size: 10px;
+}
+
+.table-player.player-dead .player-avatar {
+    filter: grayscale(100%);
+    opacity: 0.55;
+}
+
+.table-player.player-dead strong {
+    color: #766d69;
+    text-decoration: line-through;
+}
+
+.table-player.player-dead .table-player-status {
+    color: #a15b5b;
+}
+
+.table-player-role {
+    color: #d5b477;
+    font-size: 10px;
+}
+
+.host-seat {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 15px;
+}
+
+.host-avatar {
+    width: 58px;
+    height: 58px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background: #2a2020;
+    border: 2px solid #d5b477;
+    border-radius: 6px;
+    color: #d5b477;
+    font-family: Georgia, serif;
+    font-size: 22px;
+}
+
+.host-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.host-seat strong {
+    color: #f2e9df;
+    font-size: 12px;
+}
+
+.host-seat > span {
+    color: #d5b477;
+    font-size: 9px;
+    letter-spacing: 2px;
+}
+
 .section-heading {
     display: flex;
     justify-content: space-between;
@@ -793,6 +969,33 @@ onUnmounted(() => {
     flex: 1;
     flex-direction: column;
     gap: 5px;
+}
+
+.player-avatar {
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #2a2020;
+    border: 1px solid rgba(201, 164, 104, 0.35);
+    border-radius: 5px;
+    color: #d5b477;
+    font-family: Georgia, serif;
+    font-size: 20px;
+}
+
+.player-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.player-avatar img.avatar-dead {
+    filter: grayscale(100%);
+    opacity: 0.55;
 }
 
 .player-details strong {
@@ -1132,4 +1335,102 @@ onUnmounted(() => {
         font-size: 25px;
     }
 }
+
+@media (max-width: 600px) {
+    .game-content {
+        padding: 0 12px 20px;
+    }
+
+    .game-header {
+        padding: 0 15px;
+    }
+}
+
+
+.scene-topbar {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 35px;
+    padding: 22px 10px;
+    border-bottom: 1px solid rgba(201, 164, 104, 0.18);
+}
+
+.scene-phase h1 {
+    margin: 7px 0 4px;
+    color: #f2e9df;
+    font-family: Georgia, serif;
+    font-size: 34px;
+    font-weight: 400;
+    text-transform: uppercase;
+}
+
+.scene-subtitle {
+    color: #a99c92;
+    font-size: 12px;
+}
+
+.scene-info {
+    display: flex;
+    gap: 28px;
+}
+
+.scene-info-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.scene-info-item span,
+.scene-role span {
+    color: #897b73;
+    font-size: 9px;
+    letter-spacing: 2px;
+}
+
+.scene-info-item strong {
+    color: #d5b477;
+    font-family: Georgia, serif;
+    font-size: 22px;
+    font-weight: 400;
+}
+
+.scene-role {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-left: 25px;
+    border-left: 1px solid rgba(201, 164, 104, 0.2);
+}
+
+.scene-role strong {
+    color: #d5b477;
+    font-family: Georgia, serif;
+    font-size: 18px;
+    font-weight: 400;
+}
+
+@media (max-width: 700px) {
+    .scene-topbar {
+        grid-template-columns: 1fr auto;
+        gap: 15px;
+    }
+
+    .scene-phase h1 {
+        font-size: 27px;
+    }
+
+    .scene-info {
+        grid-column: 1 / -1;
+        justify-content: space-around;
+        padding-top: 15px;
+        border-top: 1px solid rgba(201, 164, 104, 0.15);
+    }
+
+    .scene-role {
+        padding-left: 12px;
+    }
+}
+
 </style>
