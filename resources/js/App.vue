@@ -22,15 +22,14 @@
         <div class="background-line"></div>
 
         <header class="header">
-            <a href="/" class="logo">
-                <span class="logo-mark">M</span>
-                <span>MAFIA<span class="logo-dot">.</span></span>
-            </a>
+            <a href="/" class="logo">...</a>
 
-            <div class="header-caption">
-                <span class="status-dot"></span>
-                ОНЛАЙН-ИГРА
-            </div>
+            <div class="header-caption">...</div>
+
+            <button class="profile-button" @click="activePanel = 'profile'">
+                <img :src="profile.avatar" alt="Аватар профиля">
+                <span>{{ profile.nickname || 'Мой профиль' }}</span>
+            </button>
         </header>
 
         <section class="hero">
@@ -114,20 +113,96 @@
                     ×
                 </button>
 
-                <template v-if="activePanel === 'create'">
+                <template v-if="activePanel === 'profile'">
+                    <h2 class="modal-title">МОЙ ПРОФИЛЬ</h2>
+
+                    <div class="profile-preview">
+                        <img
+                            :src="profile.avatar"
+                            alt="Текущая аватарка"
+                            @click="avatarPreviewOpen = true"
+                        >
+                    </div>
+
+                    <div
+                        v-if="avatarPreviewOpen"
+                        class="avatar-lightbox"
+                        @click.self="avatarPreviewOpen = false"
+                    >
+                        <button
+                            class="avatar-lightbox-close"
+                            @click="avatarPreviewOpen = false"
+                        >
+                            ×
+                        </button>
+
+                        <img :src="profile.avatar" alt="Увеличенная аватарка">
+                    </div>
+
+                    <label class="field-label">ВЫБЕРИ АВАТАР</label>
+
+                    <div class="avatar-options">
+                        <button
+                            v-for="avatar in defaultAvatars"
+                            :key="avatar.id"
+                            type="button"
+                            class="avatar-option"
+                            :class="{ active: profile.avatar === avatar.src }"
+                            @click="selectDefaultAvatar(avatar)"
+                        >
+                            <img :src="avatar.src" :alt="avatar.name">
+                        </button>
+                    </div>
+
+                    <button class="upload-avatar-button" type="button" @click="openAvatarPicker">
+                        Загрузить свою аватарку
+                    </button>
+
+                    <input
+                        ref="avatarFileInput"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        hidden
+                        @change="uploadAvatar"
+                    >
+
+                    <label class="field-label" for="profile-nickname">ОТОБРАЖАЕМОЕ ИМЯ</label>
+                    <input
+                        id="profile-nickname"
+                        v-model="profile.nickname"
+                        class="field-input"
+                        type="text"
+                        maxlength="20"
+                        placeholder="Введи своё имя"
+                        @input="profileChanged = true"
+                    >
+
+                    <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
+                    <p v-if="successMessage" class="success-message">{{ successMessage }}</p>
+
+                    <button
+                        class="primary-button"
+                        type="button"
+                        :disabled="!profile.nickname.trim()"
+                        @click="saveProfile"
+                    >
+                        СОХРАНИТЬ
+                    </button>
+                </template>
+
+                <template v-else-if="activePanel === 'create'">
                     <div class="modal-eyebrow">НОВАЯ ИГРА / 01</div>
                     <h2>Создать комнату</h2>
                     <p class="modal-description">
                         Стань хозяином этого города.
                     </p>
 
-                    <label class="field-label">ТВОЁ ИМЯ</label>
-                    <input
-                        v-model="createForm.nickname"
-                        class="field-input"
-                        placeholder="Например, Дон Корлеоне"
-                        maxlength="30"
-                    >
+                    <div v-if="!profile.nickname.trim()" class="profile-required">
+                        <p>Сначала настрой отображаемое имя в профиле.</p>
+                        <button type="button" @click="activePanel = 'profile'">
+                            ОТКРЫТЬ ПРОФИЛЬ →
+                        </button>
+                    </div>
 
                     <label class="field-label">РЕЖИМ ИГРЫ</label>
                     <div class="mode-options">
@@ -167,7 +242,7 @@
 
                     <button
                         class="modal-submit"
-                        :disabled="!createForm.nickname.trim() || loading"
+                        :disabled="!profile.nickname.trim() || loading"
                         @click="createRoom"
                     >
                         {{ loading ? 'Создаём комнату...' : 'Создать комнату' }}
@@ -175,12 +250,19 @@
                     </button>
                 </template>
 
-                <template v-else>
+                <template v-else-if="activePanel === 'join'">
                     <div class="modal-eyebrow">ВОЗВРАЩЕНИЕ В ИГРУ / 02</div>
                     <h2>Войти в комнату</h2>
                     <p class="modal-description">
                         Введи код комнаты, который тебе прислали.
                     </p>
+
+                    <div v-if="!profile.nickname.trim()" class="profile-required">
+                        <p>Сначала настрой отображаемое имя в профиле.</p>
+                        <button type="button" @click="activePanel = 'profile'">
+                            ОТКРЫТЬ ПРОФИЛЬ →
+                        </button>
+                    </div>
 
                     <label class="field-label">КОД КОМНАТЫ</label>
                     <input
@@ -189,14 +271,6 @@
                         placeholder="Например, CL0VZA"
                         maxlength="6"
                         @input="joinForm.code = joinForm.code.toUpperCase().replace(/[^A-Z0-9]/g, '')"
-                    >
-
-                    <label class="field-label">ТВОЁ ИМЯ</label>
-                    <input
-                        v-model="joinForm.nickname"
-                        class="field-input"
-                        placeholder="Как тебя называть?"
-                        maxlength="30"
                     >
 
                     <p v-if="errorMessage" class="modal-notice error-message">
@@ -209,7 +283,7 @@
 
                     <button
                         class="modal-submit"
-                        :disabled="joinForm.code.length !== 6 || !joinForm.nickname.trim() || loading"
+                        :disabled="joinForm.code.length !== 6 || !profile.nickname.trim() || loading"
                         @click="joinRoom"
                     >
                         {{ loading ? 'Подключаемся...' : 'Присоединиться' }}
@@ -244,6 +318,90 @@ const roomActive = ref(
 const activePanel = ref(null);
 const notice = ref('');
 
+const avatarPreviewOpen = ref(false);
+
+const defaultAvatars = [
+    {
+        id: 'male',
+        name: 'Мужской',
+        src: '/avatars/male.png',
+    },
+    {
+        id: 'female',
+        name: 'Женский',
+        src: '/avatars/female.png',
+    },
+];
+
+const savedProfile = JSON.parse(
+    localStorage.getItem('mafia_profile') || 'null'
+);
+
+const profile = ref({
+    nickname: savedProfile?.nickname || '',
+    avatar: savedProfile?.avatar || '/avatars/male.png',
+});
+
+const avatarFileInput = ref(null);
+
+const profileChanged = ref(false);
+
+function saveProfile() {
+    if (!profile.value.nickname.trim()) {
+        errorMessage.value = 'Введите отображаемое имя.';
+        return;
+    }
+
+    localStorage.setItem('mafia_profile', JSON.stringify({
+        nickname: profile.value.nickname.trim(),
+        avatar: profile.value.avatar,
+    }));
+
+    profile.value.nickname = profile.value.nickname.trim();
+    profileChanged.value = false;
+    errorMessage.value = '';
+    successMessage.value = 'Профиль успешно сохранён!';
+}
+
+function selectDefaultAvatar(avatar) {
+    profile.value.avatar = avatar.src;
+    profileChanged.value = true;
+}
+
+function openAvatarPicker() {
+    avatarFileInput.value?.click();
+}
+
+function uploadAvatar(event) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+        errorMessage.value = 'Выберите изображение PNG, JPG или WEBP.';
+        event.target.value = '';
+        return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+        errorMessage.value = 'Размер изображения не должен превышать 2 МБ.';
+        event.target.value = '';
+        return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+        profile.value.avatar = reader.result;
+        profileChanged.value = true;
+        errorMessage.value = '';
+    };
+
+    reader.readAsDataURL(file);
+    event.target.value = '';
+}
+
+
 const createForm = ref({
     nickname: '',
     mode: 'automatic',
@@ -266,7 +424,7 @@ async function createRoom() {
 
     try {
         const result = await roomService.createRoom({
-            host_nickname: createForm.value.nickname.trim(),
+            host_nickname: profile.value.nickname.trim(),
             mode: createForm.value.mode,
             settings: {
                 max_players: createForm.value.maxPlayers,
@@ -285,7 +443,7 @@ async function createRoom() {
             sessionStorage.setItem('mafia_player_token', result.player_token);
         }
 
-        sessionStorage.setItem('mafia_nickname', createForm.value.nickname.trim());
+        sessionStorage.setItem('mafia_nickname', profile.value.nickname.trim());
 
         roomCode.value = result.room.code;
         isHost.value = true;
@@ -313,12 +471,12 @@ async function joinRoom() {
         const code = joinForm.value.code.trim().toUpperCase();
 
         const result = await roomService.joinRoom(code, {
-            nickname: joinForm.value.nickname.trim(),
+            nickname: profile.value.nickname.trim(),
         });
 
         sessionStorage.setItem('mafia_room_code', code);
         sessionStorage.setItem('mafia_player_token', result.player_token);
-        sessionStorage.setItem('mafia_nickname', joinForm.value.nickname.trim());
+        sessionStorage.setItem('mafia_nickname', profile.value.nickname.trim());
 
         const roomResult = await roomService.getRoom(code);
         sessionStorage.setItem('mafia_room_mode', roomResult.room.mode);
@@ -377,3 +535,238 @@ function handleLeftRoom() {
     };
 }
 </script>
+
+<style scoped>
+.profile-button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 14px 7px 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 40px;
+    background: rgba(255, 255, 255, 0.04);
+    color: #eee;
+    cursor: pointer;
+    font: inherit;
+    transition: 0.25s ease;
+}
+
+.profile-button:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(190, 150, 100, 0.6);
+}
+
+.profile-button img {
+    width: 38px;
+    height: 38px;
+    object-fit: cover;
+    border-radius: 50%;
+}
+
+.profile-button span {
+    font-size: 12px;
+    letter-spacing: 0.5px;
+}
+
+.profile-preview {
+    display: flex;
+    justify-content: center;
+    margin: 20px 0;
+}
+
+.profile-preview img {
+    width: 120px;
+    height: 120px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 2px solid rgba(190, 150, 100, 0.7);
+}
+
+.avatar-options {
+    display: flex;
+    gap: 12px;
+    margin: 12px 0 18px;
+}
+
+.avatar-option {
+    width: 76px;
+    height: 76px;
+    padding: 3px;
+    overflow: hidden;
+    cursor: pointer;
+    background: transparent;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
+    transition: 0.2s ease;
+}
+
+.avatar-option:hover,
+.avatar-option.active {
+    border-color: #bd9569;
+}
+
+.avatar-option img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 3px;
+}
+
+.upload-avatar-button {
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 22px;
+    color: #bd9569;
+    background: transparent;
+    border: 1px dashed rgba(189, 149, 105, 0.5);
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    transition: 0.2s ease;
+}
+
+.upload-avatar-button:hover {
+    background: rgba(189, 149, 105, 0.08);
+}
+
+.profile-preview + .field-label {
+    display: block;
+}
+
+.modal .primary-button {
+    width: 100%;
+    margin-top: 20px;
+    padding: 15px;
+    color: #171411;
+    background: #bd9569;
+    border: none;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+    letter-spacing: 1px;
+    transition: 0.2s ease;
+}
+
+.modal .primary-button:hover {
+    background: #d2ad82;
+}
+
+.modal .primary-button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+    .profile-button span {
+        display: none;
+    }
+
+    .profile-button {
+        padding: 5px;
+    }
+
+    .profile-button img {
+        width: 34px;
+        height: 34px;
+    }
+}
+
+/* Окно профиля */
+.modal:has(.profile-preview) {
+    width: min(520px, calc(100vw - 32px));
+}
+
+/* Крупная аватарка */
+.profile-preview img {
+    width: 170px;
+    height: 170px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid rgba(189, 149, 105, 0.7);
+    cursor: zoom-in;
+    transition: 0.2s ease;
+}
+
+.profile-preview img:hover {
+    border-color: #d2ad82;
+}
+
+/* Более строгие формы */
+.avatar-option {
+    border-radius: 3px;
+}
+
+.avatar-option img {
+    border-radius: 1px;
+}
+
+.profile-button {
+    border-radius: 5px;
+}
+
+.profile-button img {
+    border-radius: 3px;
+}
+
+.avatar-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.92);
+    cursor: zoom-out;
+}
+
+.avatar-lightbox img {
+    display: block;
+    max-width: min(80vw, 600px);
+    max-height: 85vh;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border: 1px solid rgba(189, 149, 105, 0.7);
+    border-radius: 3px;
+}
+
+.avatar-lightbox-close {
+    position: absolute;
+    top: 24px;
+    right: 30px;
+    color: #eee;
+    background: transparent;
+    border: none;
+    font-size: 36px;
+    cursor: pointer;
+}
+
+.profile-required {
+    margin: 20px 0;
+    padding: 14px;
+    border-left: 2px solid #bd9569;
+    background: rgba(189, 149, 105, 0.06);
+}
+
+.profile-required p {
+    margin: 0 0 10px;
+    color: #b8afa4;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.profile-required button {
+    padding: 0;
+    color: #bd9569;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    font-size: 11px;
+    letter-spacing: 1px;
+}
+
+.profile-required button:hover {
+    color: #d2ad82;
+}
+</style>

@@ -388,7 +388,10 @@ async function leaveRoom() {
     <main v-else class="lobby">
         <header class="lobby-header">
             <div class="lobby-logo">MAFIA</div>
-            <div class="lobby-label">ИГРОВАЯ КОМНАТА</div>
+
+            <div class="lobby-header-right">
+                <div class="lobby-label">ИГРОВАЯ КОМНАТА</div>
+            </div>
         </header>
 
         <section class="lobby-content">
