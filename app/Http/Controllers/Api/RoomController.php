@@ -368,6 +368,160 @@ class RoomController extends Controller
         ], 201);
     }
 
+    /**
+     * Ставит игру на паузу.
+     */
+    public function pause(Request $request)
+    {
+        $room = $request->attributes->get('hostRoom');
+
+        $result = DB::transaction(function () use ($room) {
+
+            // Блокируем активную игру.
+            $game = $room->games()
+                ->where('status', 'active')
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
+            if (!$game) {
+                return [
+                    'success' => false,
+                    'message' => 'Активная игра не найдена.',
+                    'status' => 404,
+                ];
+            }
+
+            // Проверяем, не стоит ли игра уже на паузе.
+            if ($game->paused_at !== null) {
+                return [
+                    'success' => false,
+                    'message' => 'Игра уже находится на паузе.',
+                    'status' => 409,
+                ];
+            }
+
+            // Ищем открытое совещание текущего раунда.
+            $meeting = $game->mafiaMeetings()
+                ->where('round', $game->round)
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->first();
+
+            $remainingSeconds = null;
+
+            // Сохраняем оставшееся время совещания.
+            if ($meeting) {
+                $remainingSeconds = max(
+                    0,
+                    (int) now()->diffInSeconds(
+                        $meeting->deadline_at,
+                        false
+                    )
+                );
+            }
+
+            // Ставим игру на паузу.
+            $game->paused_at = now();
+            $game->remaining_seconds = $remainingSeconds;
+            $game->save();
+
+            return [
+                'success' => true,
+                'game' => $game,
+            ];
+        });
+
+        if (!$result['success']) {
+            return response()->json([
+                'message' => $result['message'],
+            ], $result['status']);
+        }
+
+        return response()->json([
+            'message' => 'Игра поставлена на паузу.',
+            'game' => [
+                'status' => $result['game']->status,
+                'paused_at' => $result['game']->paused_at,
+                'remaining_seconds' => $result['game']->remaining_seconds,
+            ],
+        ]);
+    }
+
+        /**
+     * Возобновляет игру после паузы.
+     */
+    public function resume(Request $request)
+    {
+        $room = $request->attributes->get('hostRoom');
+
+        $result = DB::transaction(function () use ($room) {
+
+            // Блокируем активную игру.
+            $game = $room->games()
+                ->where('status', 'active')
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
+            if (!$game) {
+                return [
+                    'success' => false,
+                    'message' => 'Активная игра не найдена.',
+                    'status' => 404,
+                ];
+            }
+
+            // Проверяем, находится ли игра на паузе.
+            if ($game->paused_at === null) {
+                return [
+                    'success' => false,
+                    'message' => 'Игра не находится на паузе.',
+                    'status' => 409,
+                ];
+            }
+
+            // Ищем открытое совещание текущего раунда.
+            $meeting = $game->mafiaMeetings()
+                ->where('round', $game->round)
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->first();
+
+            // Восстанавливаем таймер совещания.
+            if ($meeting && $game->remaining_seconds !== null) {
+                $meeting->deadline_at = now()->addSeconds(
+                    $game->remaining_seconds
+                );
+
+                $meeting->save();
+            }
+
+            // Снимаем игру с паузы.
+            $game->paused_at = null;
+            $game->remaining_seconds = null;
+            $game->save();
+
+            return [
+                'success' => true,
+                'game' => $game,
+            ];
+        });
+
+        if (!$result['success']) {
+            return response()->json([
+                'message' => $result['message'],
+            ], $result['status']);
+        }
+
+        return response()->json([
+            'message' => 'Игра возобновлена.',
+            'game' => [
+                'status' => $result['game']->status,
+                'paused_at' => null,
+            ],
+        ]);
+    }
     
     public function gameInfo(Request $request)
     {
@@ -415,6 +569,8 @@ class RoomController extends Controller
                 'winner' => $game->winner,
                 'started_at' => $game->started_at,
                 'phase_started_at' => $game->phase_started_at,
+                'paused_at' => $game->paused_at,
+                'remaining_seconds' => $game->remaining_seconds,
                 'finished_at' => $game->finished_at,
                 'players_count' => $players->count(),
 
@@ -518,6 +674,8 @@ class RoomController extends Controller
                 'winner' => $game->winner,
                 'started_at' => $game->started_at,
                 'phase_started_at' => $game->phase_started_at,
+                'paused_at' => $game->paused_at,
+                'remaining_seconds' => $game->remaining_seconds,
                 'finished_at' => $game->finished_at,
                 'players_count' => $players->count(),
 

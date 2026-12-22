@@ -23,6 +23,7 @@ class NightResolutionService
     {
         if (
             $game->status !== 'active' ||
+            $game->paused_at !== null ||
             $game->phase !== 'night'
         ) {
             return false;

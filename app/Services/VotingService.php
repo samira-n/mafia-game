@@ -33,13 +33,16 @@ class VotingService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Проверяем фазу игры
+            // Проверяем состояние игры и фазу голосования
             if (
                 $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
                 $lockedGame->phase !== 'voting'
             ) {
                 throw ValidationException::withMessages([
-                    'game' => 'Сейчас голосование недоступно',
+                    'game' => $lockedGame->paused_at !== null
+                        ? 'Игра на паузе. Голосование временно недоступно'
+                        : 'Сейчас голосование недоступно',
                 ]);
             }
 
@@ -147,9 +150,10 @@ class VotingService
 
     private function resolveVotingLocked(Game $lockedGame): array
     {
-        // Проверяем фазу игры
+        // Проверяем состояние игры и фазу голосования
         if (
             $lockedGame->status !== 'active' ||
+            $lockedGame->paused_at !== null ||
             $lockedGame->phase !== 'voting'
         ) {
             throw ValidationException::withMessages([

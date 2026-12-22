@@ -29,10 +29,13 @@ class NightActionService
             // Проверяем состояние игры.
             if (
                 $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
                 $lockedGame->phase !== 'night'
             ) {
                 throw ValidationException::withMessages([
-                    'game' => 'Действие доктора доступно только ночью в активной игре.',
+                    'game' => $lockedGame->paused_at !== null
+                        ? 'Игра на паузе. Ночные действия временно недоступны.'
+                        : 'Действие доктора доступно только ночью в активной игре.',
                 ]);
             }
 
@@ -119,10 +122,13 @@ class NightActionService
             // Проверяем состояние игры.
             if (
                 $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
                 $lockedGame->phase !== 'night'
             ) {
                 throw ValidationException::withMessages([
-                    'game' => 'Действие комиссара доступно только ночью в активной игре.',
+                    'game' => $lockedGame->paused_at !== null
+                        ? 'Игра на паузе. Ночные действия временно недоступны.'
+                        : 'Действие комиссара доступно только ночью в активной игре.',
                 ]);
             }
 

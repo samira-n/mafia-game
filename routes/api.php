@@ -53,6 +53,18 @@ Route::middleware('room.host')->post(
     [RoomController::class, 'start']
 );
 
+// Постановка игры на паузу
+Route::middleware('room.host')->post(
+    '/rooms/{code}/pause',
+    [RoomController::class, 'pause']
+);
+
+// Возобновление игры
+Route::middleware('room.host')->post(
+    '/rooms/{code}/resume',
+    [RoomController::class, 'resume']
+);
+
 // Передача прав администратора другому участнику
 Route::middleware('room.host')->post(
     '/rooms/{code}/host/transfer',

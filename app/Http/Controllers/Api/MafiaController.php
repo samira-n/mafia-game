@@ -308,10 +308,16 @@ class MafiaController extends Controller
         $remainingSeconds = 0;
 
         if ($meeting->status === 'open') {
-            $remainingSeconds = max(
-                0,
-                now()->diffInSeconds($meeting->deadline_at, false)
-            );
+            if ($game->paused_at !== null) {
+                // Во время паузы используем сохранённое время.
+                $remainingSeconds = $game->remaining_seconds ?? 0;
+            } else {
+                // В обычном режиме считаем время по дедлайну.
+                $remainingSeconds = max(
+                    0,
+                    now()->diffInSeconds($meeting->deadline_at, false)
+                );
+            }
         }
 
         // Получаем живых участников команды мафии.

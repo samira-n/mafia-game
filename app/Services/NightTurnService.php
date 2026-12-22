@@ -28,6 +28,7 @@ class NightTurnService
 
             if (
                 $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
                 $lockedGame->phase !== 'night' ||
                 $lockedGame->night_step !== 'mafia'
             ) {
@@ -94,11 +95,14 @@ class NightTurnService
 
             if (
                 $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
                 $lockedGame->phase !== 'night' ||
                 $lockedGame->night_step !== 'doctor'
             ) {
                 throw ValidationException::withMessages([
-                    'night_step' => 'Сейчас не ход доктора.',
+                    'night_step' => $lockedGame->paused_at !== null
+                        ? 'Игра на паузе. Переходы между этапами недоступны.'
+                        : 'Сейчас не ход доктора.',
                 ]);
             }
 
@@ -150,11 +154,14 @@ class NightTurnService
 
             if (
                 $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
                 $lockedGame->phase !== 'night' ||
                 $lockedGame->night_step !== 'commissioner'
             ) {
                 throw ValidationException::withMessages([
-                    'night_step' => 'Сейчас не ход комиссара.',
+                    'night_step' => $lockedGame->paused_at !== null
+                        ? 'Игра на паузе. Переходы между этапами недоступны.'
+                        : 'Сейчас не ход комиссара.',
                 ]);
             }
 

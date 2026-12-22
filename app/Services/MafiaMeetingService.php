@@ -20,7 +20,10 @@ class MafiaMeetingService
     public function startMeeting(Game $game): MafiaMeeting
     {
         // Проверяем, что игра активна
-        if ($game->status !== 'active') {
+        if (
+            $game->status !== 'active' ||
+            $game->paused_at !== null
+        ) {
             throw ValidationException::withMessages([
                 'meeting' => 'Игра не активна.',
             ]);
@@ -77,10 +80,21 @@ class MafiaMeetingService
     {
         return DB::transaction(function () use ($meeting) {
 
+            // Блокируем игру, чтобы исключить завершение совещания во время паузы.
+            $lockedGame = Game::query()
+                ->whereKey($meeting->game_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
             $lockedMeeting = MafiaMeeting::query()
                 ->whereKey($meeting->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Во время паузы совещание не должно завершаться.
+            if ($lockedGame->paused_at !== null) {
+                return $lockedMeeting;
+            }
 
             // Если совещание уже завершено, ничего не делаем.
             if ($lockedMeeting->status !== 'open') {
@@ -127,11 +141,24 @@ class MafiaMeetingService
     ): MafiaProposal {
         return DB::transaction(function () use ($meeting, $proposer) {
 
-            // Блокируем совещание.
+            // Сначала блокируем игру.
+            $game = Game::query()
+                ->whereKey($meeting->game_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Затем блокируем совещание.
             $lockedMeeting = MafiaMeeting::query()
                 ->whereKey($meeting->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Во время паузы предложения недоступны.
+            if ($game->paused_at !== null) {
+                throw ValidationException::withMessages([
+                    'meeting' => 'Игра на паузе. Действия мафии временно недоступны.',
+                ]);
+            }
 
             // Проверяем состояние совещания.
             if ($lockedMeeting->status !== 'open') {
@@ -146,9 +173,6 @@ class MafiaMeetingService
                     'meeting' => 'Время совещания истекло.',
                 ]);
             }
-
-            // Получаем игру.
-            $game = $lockedMeeting->game()->firstOrFail();
 
             if (
                 $game->status !== 'active' ||
@@ -259,11 +283,24 @@ class MafiaMeetingService
     ): MafiaProposal {
         return DB::transaction(function () use ($meeting, $proposer, $target) {
 
-            // Блокируем совещание, чтобы избежать одновременных изменений.
+            // Сначала блокируем игру.
+            $game = Game::query()
+                ->whereKey($meeting->game_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Затем блокируем совещание.
             $lockedMeeting = MafiaMeeting::query()
                 ->whereKey($meeting->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Проверяем паузу.
+            if ($game->paused_at !== null) {
+                throw ValidationException::withMessages([
+                    'meeting' => 'Игра на паузе. Действия мафии временно недоступны.',
+                ]);
+            }
 
             // Проверяем состояние совещания.
             if ($lockedMeeting->status !== 'open') {
@@ -278,9 +315,6 @@ class MafiaMeetingService
                     'meeting' => 'Время совещания истекло.',
                 ]);
             }
-
-            // Получаем игру.
-            $game = $lockedMeeting->game()->firstOrFail();
 
             if (
                 $game->status !== 'active' ||
@@ -415,12 +449,29 @@ class MafiaMeetingService
                 ]);
             }
 
-            // Получаем совещание и блокируем его.
-            // Это предотвращает одновременное изменение результатов.
+            // Получаем совещание.
             $meeting = MafiaMeeting::query()
                 ->whereKey($proposal->meeting_id)
+                ->firstOrFail();
+
+            // Сначала блокируем игру.
+            $game = Game::query()
+                ->whereKey($meeting->game_id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Затем блокируем совещание.
+            $meeting = MafiaMeeting::query()
+                ->whereKey($meeting->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Проверяем паузу.
+            if ($game->paused_at !== null) {
+                throw ValidationException::withMessages([
+                    'meeting' => 'Игра на паузе. Действия мафии временно недоступны.',
+                ]);
+            }
 
             if ($meeting->status !== 'open') {
                 throw ValidationException::withMessages([
@@ -434,9 +485,6 @@ class MafiaMeetingService
                     'meeting' => 'Время совещания истекло.',
                 ]);
             }
-
-            // Получаем игру.
-            $game = $meeting->game()->firstOrFail();
 
             if (
                 $game->status !== 'active' ||

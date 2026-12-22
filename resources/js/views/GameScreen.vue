@@ -68,6 +68,10 @@ const mafiaActionLoading = ref(false);
 const mafiaMessage = ref('');
 const mafiaError = ref('');
 
+// Управление паузой игры
+const pauseLoading = ref(false);
+const pauseError = ref('');
+
 let pollingTimer = null;
 
 const roleNames = {
@@ -232,6 +236,40 @@ async function fetchGame() {
     }
 }
 
+// Поставить игру на паузу
+async function pauseGame() {
+    pauseLoading.value = true;
+    pauseError.value = '';
+
+    try {
+        await gameService.pauseGame(props.roomCode);
+        await fetchGame();
+    } catch (err) {
+        pauseError.value =
+            err.response?.data?.message ||
+            'Не удалось поставить игру на паузу.';
+    } finally {
+        pauseLoading.value = false;
+    }
+}
+
+// Возобновить игру
+async function resumeGame() {
+    pauseLoading.value = true;
+    pauseError.value = '';
+
+    try {
+        await gameService.resumeGame(props.roomCode);
+        await fetchGame();
+    } catch (err) {
+        pauseError.value =
+            err.response?.data?.message ||
+            'Не удалось возобновить игру.';
+    } finally {
+        pauseLoading.value = false;
+    }
+}
+
 async function submitMafiaProposal() {
     if (!selectedTargetId.value) {
         mafiaError.value = 'Выберите игрока.';
@@ -311,7 +349,7 @@ async function respondToMafiaProposal(responseValue) {
 onMounted(async () => {
     await fetchGame();
 
-    pollingTimer = setInterval(fetchGame, 5000);
+    pollingTimer = setInterval(fetchGame, 2000);
 });
 
 onUnmounted(() => {
@@ -329,11 +367,35 @@ onUnmounted(() => {
                 <span>LA FAMIGLIA</span>
             </div>
 
-            <div class="room-info">
-                <span>КОМНАТА</span>
-                <strong>{{ roomCode }}</strong>
+            <div class="header-actions">
+                <div class="room-info">
+                    <span>КОМНАТА</span>
+                    <strong>{{ roomCode }}</strong>
+                </div>
+
+                <button
+                    v-if="isHost && game?.status === 'active'"
+                    class="pause-icon-button"
+                    :class="{ 'is-paused': !!game.paused_at }"
+                    :disabled="pauseLoading"
+                    :aria-label="game.paused_at ? 'Продолжить игру' : 'Поставить игру на паузу'"
+                    :title="game.paused_at ? 'Продолжить игру' : 'Пауза'"
+                    @click="game.paused_at ? resumeGame() : pauseGame()"
+                >
+                    <span v-if="!game.paused_at">Ⅱ</span>
+                    <span v-else>▶</span>
+                </button>
             </div>
         </header>
+
+        <div v-if="game?.paused_at" class="pause-overlay">
+            <div class="pause-overlay-content">
+                <span class="pause-decoration"></span>
+                <h1>ПАУЗА</h1>
+                <span class="pause-overlay-subtitle">ИГРА ВРЕМЕННО ПРИОСТАНОВЛЕНА</span>
+                <img src="/public/gifs/cat-cat-dance.gif" alt="cat-cat-dance.gif" width="300" height="300">
+            </div>
+        </div>
 
         <main class="game-content">
             <div v-if="loading" class="message">
@@ -389,7 +451,9 @@ onUnmounted(() => {
                             {{ isModerator ? 'Ведущий' : roleName }}
                         </strong>
                     </div>
-                </section>
+                                </section>
+            
+
                 <section class="players-section">
                     <div class="game-table-area">
                         <!-- Отдельное место ведущего -->
@@ -501,6 +565,7 @@ onUnmounted(() => {
                                 type="button"
                                 class="target-button"
                                 :class="{ selected: selectedTargetId === player.id }"
+                                :disabled="!!game.paused_at"
                                 @click="selectedTargetId = player.id"
                             >
                                 <span>{{ player.nickname }}</span>
@@ -511,7 +576,7 @@ onUnmounted(() => {
                         <div class="mafia-actions">
                             <button
                                 class="mafia-button primary"
-                                :disabled="!selectedTargetId || mafiaActionLoading"
+                                :disabled="!!game.paused_at || !selectedTargetId || mafiaActionLoading"
                                 @click="submitMafiaProposal"
                             >
                                 Предложить убийство
@@ -519,7 +584,7 @@ onUnmounted(() => {
 
                             <button
                                 class="mafia-button secondary"
-                                :disabled="mafiaActionLoading"
+                                :disabled="!!game.paused_at || mafiaActionLoading"
                                 @click="submitNoKillProposal"
                             >
                                 Никого не убивать
@@ -581,7 +646,7 @@ onUnmounted(() => {
                         <div v-else-if="canRespondToProposal" class="mafia-actions">
                             <button
                                 class="mafia-button primary"
-                                :disabled="mafiaActionLoading"
+                                :disabled="!!game.paused_at || mafiaActionLoading"
                                 @click="respondToMafiaProposal('confirm')"
                             >
                                 Согласиться
@@ -589,7 +654,7 @@ onUnmounted(() => {
 
                             <button
                                 class="mafia-button secondary"
-                                :disabled="mafiaActionLoading"
+                                :disabled="!!game.paused_at || mafiaActionLoading"
                                 @click="respondToMafiaProposal('reject')"
                             >
                                 Отклонить
@@ -627,7 +692,7 @@ onUnmounted(() => {
 
 .game-header {
     position: relative;
-    z-index: 10;
+    z-index: 30;
     height: 76px;
     padding: 0 35px;
     display: flex;
@@ -670,6 +735,43 @@ onUnmounted(() => {
 .room-info strong {
     color: #d5b477;
     font-size: 14px;
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+}
+
+.pause-icon-button {
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    background: rgba(181, 139, 84, 0.08);
+    border: 1px solid rgba(181, 139, 84, 0.5);
+    border-radius: 3px;
+    color: #d5b477;
+    font-size: 25px;
+    cursor: pointer;
+    transition: all 0.25s ease;
+}
+
+.pause-icon-button:hover:not(:disabled) {
+    background: rgba(181, 139, 84, 0.2);
+    border-color: #d5b477;
+    box-shadow: 0 0 18px rgba(181, 139, 84, 0.2);
+    transform: scale(1.06);
+}
+
+.pause-icon-button.is-paused {
+    color: #91aa7c;
+    border-color: rgba(145, 170, 124, 0.6);
+}
+
+.pause-icon-button:disabled {
+    opacity: 0.5;
+    cursor: wait;
 }
 
 .game-content {
@@ -1433,4 +1535,94 @@ onUnmounted(() => {
     }
 }
 
+.pause-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 3, 4, 0.72);
+    backdrop-filter: blur(3px);
+    animation: pauseFadeIn 0.4s ease;
+}
+
+.pause-overlay-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    text-align: center;
+    animation: pauseTextIn 0.6s ease;
+}
+
+.pause-overlay-content h1 {
+    margin: 0;
+    color: #d5b477;
+    font-family: Georgia, serif;
+    font-size: clamp(52px, 9vw, 100px);
+    font-weight: 400;
+    letter-spacing: 16px;
+    text-shadow: 0 0 35px rgba(181, 139, 84, 0.25);
+}
+
+.pause-decoration {
+    width: 90px;
+    height: 1px;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        #b58b54,
+        transparent
+    );
+}
+
+.pause-overlay-subtitle {
+    color: rgba(213, 180, 119, 0.65);
+    font-size: 10px;
+    letter-spacing: 5px;
+}
+
+@keyframes pauseFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes pauseTextIn {
+    from {
+        opacity: 0;
+        transform: translateY(12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.pause-error {
+    color: #d27b7b;
+    font-size: 13px;
+}
+
+@media (max-width: 600px) {
+    .header-actions {
+        gap: 12px;
+    }
+
+    .pause-icon-button {
+        width: 42px;
+        height: 42px;
+        font-size: 22px;
+    }
+
+    .pause-overlay-content h1 {
+        font-size: 52px;
+        letter-spacing: 9px;
+    }
+
+    .pause-overlay-subtitle {
+        font-size: 8px;
+        letter-spacing: 3px;
+    }
+}
 </style>

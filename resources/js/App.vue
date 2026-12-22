@@ -61,7 +61,6 @@
                         <span class="card-description">
                             Собери свою компанию
                         </span>
-                        <span class="card-arrow">↗</span>
                     </button>
 
                     <button
@@ -74,7 +73,6 @@
                         <span class="card-description">
                             У тебя уже есть код комнаты?
                         </span>
-                        <span class="card-arrow">↗</span>
                     </button>
                 </div>
 

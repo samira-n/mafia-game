@@ -238,19 +238,6 @@ button:disabled {
     font-size: 10px;
 }
 
-.card-arrow {
-    position: absolute;
-    right: 20px;
-    bottom: 20px;
-    color: var(--gold);
-    font-size: 20px;
-    transition: transform 0.3s ease;
-}
-
-.action-card:hover .card-arrow {
-    transform: translate(3px, -3px);
-}
-
 .hero-footer {
     display: flex;
     flex-wrap: wrap;

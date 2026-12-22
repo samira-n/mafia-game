@@ -10,6 +10,32 @@ function authHeaders(token) {
 }
 
 export const gameService = {
+        // Поставить игру на паузу
+    async pauseGame(code) {
+        const token = sessionStorage.getItem('mafia_host_token');
+
+        const response = await api.post(
+            `/rooms/${code}/pause`,
+            {},
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+
+    // Возобновить игру
+    async resumeGame(code) {
+        const token = sessionStorage.getItem('mafia_host_token');
+
+        const response = await api.post(
+            `/rooms/${code}/resume`,
+            {},
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+    
     // Общая информация об игре
     async getGame(code, token) {
         const response = await api.get(
