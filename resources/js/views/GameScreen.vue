@@ -17,6 +17,44 @@ const props = defineProps({
     },
 });
 
+const emit = defineEmits(['left-room', 'host-changed']);
+
+async function leaveRoom() {
+    const isModeratorHost =
+        props.isHost && props.roomMode === 'moderator';
+
+    const message = isModeratorHost
+        ? 'Вы действительно хотите покинуть игру? Комната будет полностью удалена, а все игроки вернутся на главную страницу.'
+        : 'Вы действительно хотите покинуть комнату?';
+
+    const confirmed = window.confirm(message);
+
+    if (!confirmed) return;
+
+    try {
+        if (isModeratorHost) {
+            await gameService.leaveHost(
+                props.roomCode,
+                hostToken()
+            );
+        } else {
+            await gameService.leaveRoom(
+                props.roomCode,
+                playerToken()
+            );
+        }
+
+        emit('left-room');
+    } catch (error) {
+        console.error('Ошибка выхода из комнаты:', error);
+
+        alert(
+            error.response?.data?.message ||
+            'Не удалось покинуть комнату. Попробуйте ещё раз.'
+        );
+    }
+}
+
 const playerToken = () => sessionStorage.getItem('mafia_player_token');
 const hostToken = () => sessionStorage.getItem('mafia_host_token');
 
@@ -29,12 +67,15 @@ const game = ref(null);
 const myRole = ref(null);
 const players = ref([]);
 const host = ref(null);
+const visiblePlayers = computed(() =>
+    players.value.filter(player => !player.left_at)
+);
 
 const playerPositions = computed(() => {
-    const count = players.value.length;
+    const count = visiblePlayers.value.length;
     const topCount = Math.ceil(count / 2);
 
-    return players.value.map((player, index) => {
+    return visiblePlayers.value.map((player, index) => {
         const isTop = index < topCount;
 
         const rowIndex = isTop
@@ -163,7 +204,7 @@ const availableTargets = computed(() => {
         Number(member.id)
     );
 
-    return players.value.filter(player =>
+    return visiblePlayers.value.filter(player =>
         player.is_alive &&
         !mafiaIds.includes(Number(player.id))
     );
@@ -198,6 +239,27 @@ async function fetchGame() {
             game.value = gameData;
             players.value = gameData.players ?? [];
 
+            // Синхронизируем административные права автоматической комнаты.
+            if (props.roomMode === 'automatic') {
+                const nickname = sessionStorage.getItem('mafia_nickname');
+
+                const currentPlayer = players.value.find(
+                    player => player.nickname === nickname
+                );
+
+                if (currentPlayer?.is_host) {
+                    const token = playerToken();
+
+                    if (token) {
+                        sessionStorage.setItem('mafia_host_token', token);
+                        emit('host-changed', true);
+                    }
+                } else {
+                    sessionStorage.removeItem('mafia_host_token');
+                    emit('host-changed', false);
+                }
+            }
+
             // Получаем личную роль, пока игра активна.
             if (gameData.status === 'active' && !myRole.value) {
                 const roleResult = await gameService.getMyRole(
@@ -227,6 +289,13 @@ async function fetchGame() {
         }
     } catch (err) {
         console.error('Ошибка загрузки игры:', err);
+
+        // Если комната ведущего удалена, очищаем сессию
+        // и возвращаем его на главную страницу.
+        if ([401, 404].includes(err.response?.status)) {
+            emit('left-room');
+            return;
+        }
 
         error.value =
             err.response?.data?.message ||
@@ -385,6 +454,15 @@ onUnmounted(() => {
                     <span v-if="!game.paused_at">Ⅱ</span>
                     <span v-else>▶</span>
                 </button>
+                <button
+                    type="button"
+                    class="leave-icon-button"
+                    aria-label="Покинуть комнату"
+                    title="Покинуть комнату"
+                    @click="leaveRoom"
+                >
+                    <span>↪</span>
+                </button>
             </div>
         </header>
 
@@ -434,13 +512,13 @@ onUnmounted(() => {
 
                         <div class="scene-info-item">
                             <span>ИГРОКОВ</span>
-                            <strong>{{ players.length }}</strong>
+                            <strong>{{ visiblePlayers.length }}</strong>
                         </div>
 
                         <div class="scene-info-item">
                             <span>В ИГРЕ</span>
                             <strong>
-                                {{ players.filter(player => player.is_alive).length }}
+                                {{ visiblePlayers.filter(player => player.is_alive).length }}
                             </strong>
                         </div>
                     </div>
@@ -479,7 +557,7 @@ onUnmounted(() => {
 
                             <!-- Игроки -->
                             <div
-                                v-for="(player, index) in players"
+                                v-for="(player, index) in visiblePlayers"
                                 :key="player.id"
                                 class="table-player"
                                 :style="playerPositions[index]"
@@ -517,6 +595,7 @@ onUnmounted(() => {
                     v-if="isMafia && game.phase === 'night' && game.night_step === 'mafia'"
                     class="mafia-panel"
                 >
+                    <div class="mafia-modal">
                     <div class="mafia-panel-header">
                         <p class="eyebrow">СЕКРЕТНОЕ СОВЕЩАНИЕ</p>
                         <h2>Семья принимает решение</h2>
@@ -544,13 +623,6 @@ onUnmounted(() => {
                             </div>
                         </div>
                     </div>
-
-                    <!-- Таймер -->
-                    <div class="meeting-timer">
-                        <span>ОСТАЛОСЬ ВРЕМЕНИ</span>
-                        <strong>{{ mafiaMeeting?.remaining_seconds ?? 0 }} сек.</strong>
-                    </div>
-
                     <!-- Предложение ещё не создано -->
                     <div
                         v-if="!mafiaProposal && mafiaMeeting?.status === 'open'"
@@ -673,6 +745,7 @@ onUnmounted(() => {
                     <p v-if="mafiaError" class="mafia-error">
                         {{ mafiaError }}
                     </p>
+                    </div>
                 </section>
             </template>
         </main>
@@ -755,6 +828,27 @@ onUnmounted(() => {
     font-size: 25px;
     cursor: pointer;
     transition: all 0.25s ease;
+}
+.leave-icon-button {
+    width: 48px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid rgba(180, 75, 75, 0.6);
+    border-radius: 3px;
+    background: rgba(100, 30, 30, 0.35);
+    color: #e58b8b;
+    font-size: 28px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.leave-icon-button:hover {
+    background: rgba(150, 40, 40, 0.65);
+    border-color: #c66b6b;
+    color: #fff;
 }
 
 .pause-icon-button:hover:not(:disabled) {
@@ -1200,10 +1294,41 @@ onUnmounted(() => {
 }
 
 .mafia-panel {
-    margin-top: 35px;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 30px 15px;
+    margin: 0;
+    background: rgba(0, 0, 0, 0.78);
+    backdrop-filter: blur(5px);
+    overflow-y: auto;
+}
+
+.mafia-modal {
+    width: 100%;
+    max-width: 650px;
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
     padding: 30px;
     background: linear-gradient(145deg, #261517, #171112);
-    border: 1px solid rgba(181, 139, 84, 0.4);
+    border: 1px solid rgba(181, 139, 84, 0.5);
+    box-shadow: 0 20px 80px rgba(0, 0, 0, 0.7);
+    animation: mafiaModalIn 0.3s ease;
+}
+
+@keyframes mafiaModalIn {
+    from {
+        opacity: 0;
+        transform: translateY(15px) scale(0.98);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
 .mafia-panel-header {
@@ -1422,7 +1547,13 @@ onUnmounted(() => {
 
 @media (max-width: 600px) {
     .mafia-panel {
-        padding: 20px 15px;
+        padding: 12px;
+        align-items: center;
+    }
+
+    .mafia-modal {
+        padding: 22px 16px;
+        max-height: calc(100vh - 24px);
     }
 
     .target-list {

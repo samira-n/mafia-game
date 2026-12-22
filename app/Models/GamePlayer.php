@@ -15,6 +15,7 @@ class GamePlayer extends Model
         'team',
         'is_alive',
         'eliminated_at',
+        'left_at',
     ];
 
     protected $hidden = [
@@ -27,6 +28,7 @@ class GamePlayer extends Model
         return [
             'is_alive' => 'boolean',
             'eliminated_at' => 'datetime',
+            'left_at' => 'datetime',
         ];
     }
 

@@ -9,7 +9,32 @@ function authHeaders(token) {
     };
 }
 
+async function leaveRoom(code, token) {
+    const response = await api.delete(
+        `/rooms/${code}/leave`,
+        authHeaders(token)
+    );
+
+    return response.data;
+}
+
 export const gameService = {
+
+    // Покинуть комнату
+    async leaveRoom(code, token) {
+        return leaveRoom(code, token);
+    },
+
+    // Выход ведущего
+    async leaveHost(code, token) {
+        const response = await api.delete(
+            `/rooms/${code}/host/leave`,
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+
         // Поставить игру на паузу
     async pauseGame(code) {
         const token = sessionStorage.getItem('mafia_host_token');
@@ -35,7 +60,7 @@ export const gameService = {
 
         return response.data;
     },
-    
+
     // Общая информация об игре
     async getGame(code, token) {
         const response = await api.get(

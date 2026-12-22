@@ -11,8 +11,6 @@ use Illuminate\Support\Facades\DB;
 
 class MafiaMeetingService
 {
-    // Максимальная продолжительность совещания в секундах
-    private const MEETING_DURATION = 60;
 
     /**
      * Создаёт совещание мафии для текущей игровой ночи.
@@ -60,75 +58,23 @@ class MafiaMeetingService
         // Фиксируем время начала
         $startedAt = now();
 
-        // Создаём совещание
+        // Создаём бессрочное совещание
         return $game->mafiaMeetings()->create([
             'round' => $game->round,
             'status' => 'open',
             'started_at' => $startedAt,
-            'deadline_at' => $startedAt->copy()->addSeconds(
-                self::MEETING_DURATION
-            ),
+            'deadline_at' => $startedAt,
         ]);
     }
 
     
     /**
-     * Автоматически завершает совещание, если время вышло.
-     * Если мафия не договорилась, убийства не происходит.
+     * Автоматическое завершение совещания отключено.
+     * Совещание завершается только после принятия предложения мафией.
      */
     public function closeExpiredMeeting(MafiaMeeting $meeting): MafiaMeeting
     {
-        return DB::transaction(function () use ($meeting) {
-
-            // Блокируем игру, чтобы исключить завершение совещания во время паузы.
-            $lockedGame = Game::query()
-                ->whereKey($meeting->game_id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            $lockedMeeting = MafiaMeeting::query()
-                ->whereKey($meeting->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            // Во время паузы совещание не должно завершаться.
-            if ($lockedGame->paused_at !== null) {
-                return $lockedMeeting;
-            }
-
-            // Если совещание уже завершено, ничего не делаем.
-            if ($lockedMeeting->status !== 'open') {
-                return $lockedMeeting;
-            }
-
-            // Проверяем, действительно ли время истекло.
-            if (now()->lessThan($lockedMeeting->deadline_at)) {
-                return $lockedMeeting;
-            }
-
-            // Незавершённое предложение отклоняется.
-            // Молчание не считается согласием на убийство.
-            $lastProposal = $lockedMeeting->proposals()
-                ->where('status', 'pending')
-                ->orderByDesc('id')
-                ->lockForUpdate()
-                ->first();
-
-            if ($lastProposal) {
-                $lastProposal->update([
-                    'status' => 'rejected',
-                ]);
-            }
-
-            // Завершаем совещание без убийства,
-            // если все мафиози не успели договориться.
-            $lockedMeeting->update([
-                'status' => 'completed',
-                'finished_at' => now(),
-            ]);
-
-            return $lockedMeeting->fresh();
-        });
+        return $meeting->fresh();
     }
 
 
@@ -164,13 +110,6 @@ class MafiaMeetingService
             if ($lockedMeeting->status !== 'open') {
                 throw ValidationException::withMessages([
                     'meeting' => 'Совещание уже завершено.',
-                ]);
-            }
-
-            // Проверяем таймер.
-            if (now()->greaterThanOrEqualTo($lockedMeeting->deadline_at)) {
-                throw ValidationException::withMessages([
-                    'meeting' => 'Время совещания истекло.',
                 ]);
             }
 
@@ -216,12 +155,24 @@ class MafiaMeetingService
             // После отклонения новое предложение может создать
             // только игрок, который его отклонил.
             if ($lastProposal && $lastProposal->status === 'rejected') {
-
                 $rejectorId = $lastProposal->responses()
                     ->where('response', 'reject')
                     ->value('game_player_id');
 
-                if ((int) $proposer->id !== (int) $rejectorId) {
+                // Проверяем, жив ли игрок, отклонивший предложение.
+                $rejectorIsAlive = $rejectorId !== null
+                    && $game->players()
+                        ->whereKey($rejectorId)
+                        ->where('is_alive', true)
+                        ->exists();
+
+                // Если отклонивший игрок ещё жив,
+                // новое предложение может создать только он.
+                // Если он выбыл или покинул игру — любой живой мафиози.
+                if (
+                    $rejectorIsAlive &&
+                    (int) $proposer->id !== (int) $rejectorId
+                ) {
                     throw ValidationException::withMessages([
                         'proposer' => 'Новое предложение может создать только игрок, отклонивший предыдущее.',
                     ]);
@@ -309,13 +260,6 @@ class MafiaMeetingService
                 ]);
             }
 
-            // Проверяем таймер.
-            if (now()->greaterThanOrEqualTo($lockedMeeting->deadline_at)) {
-                throw ValidationException::withMessages([
-                    'meeting' => 'Время совещания истекло.',
-                ]);
-            }
-
             if (
                 $game->status !== 'active' ||
                 $game->phase !== 'night' ||
@@ -377,12 +321,24 @@ class MafiaMeetingService
             // Если предложение уже отклонили,
             // новым инициатором становится отклонивший.
             if ($lastProposal && $lastProposal->status === 'rejected') {
-
                 $rejectorId = $lastProposal->responses()
                     ->where('response', 'reject')
                     ->value('game_player_id');
 
-                if ((int) $proposer->id !== (int) $rejectorId) {
+                // Проверяем, жив ли игрок, отклонивший предложение.
+                $rejectorIsAlive = $rejectorId !== null
+                    && $game->players()
+                        ->whereKey($rejectorId)
+                        ->where('is_alive', true)
+                        ->exists();
+
+                // Если отклонивший игрок ещё жив,
+                // новое предложение может создать только он.
+                // Если он выбыл или покинул игру — любой живой мафиози.
+                if (
+                    $rejectorIsAlive &&
+                    (int) $proposer->id !== (int) $rejectorId
+                ) {
                     throw ValidationException::withMessages([
                         'proposer' => 'Новое предложение может создать только игрок, отклонивший предыдущее.',
                     ]);
@@ -476,13 +432,6 @@ class MafiaMeetingService
             if ($meeting->status !== 'open') {
                 throw ValidationException::withMessages([
                     'meeting' => 'Совещание уже завершено.',
-                ]);
-            }
-
-            // Проверяем таймер.
-            if (now()->greaterThanOrEqualTo($meeting->deadline_at)) {
-                throw ValidationException::withMessages([
-                    'meeting' => 'Время совещания истекло.',
                 ]);
             }
 
@@ -586,6 +535,74 @@ class MafiaMeetingService
             }
 
             return $lockedProposal->fresh();
+        });
+    }
+
+    /**
+     * Обрабатывает выход участника во время совещания мафии.
+     */
+    public function handlePlayerLeaving(GamePlayer $player): ?MafiaMeeting
+    {
+        return DB::transaction(function () use ($player) {
+            $game = Game::query()
+                ->whereKey($player->game_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $meeting = MafiaMeeting::query()
+                ->where('game_id', $game->id)
+                ->where('round', $game->round)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$meeting || $meeting->status !== 'open') {
+                return null;
+            }
+
+            $proposal = $meeting->proposals()
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->first();
+
+            if (!$proposal) {
+                return $meeting;
+            }
+
+            // Если вышел автор предложения, исключаем его
+            // автоматическое подтверждение.
+            if ((int) $proposal->proposer_id === (int) $player->id) {
+                $proposal->update([
+                    'status' => 'rejected',
+                ]);
+
+                return $meeting;
+            }
+
+            // Пересчитываем число живых мафиози после выхода.
+            $aliveMafiaCount = $game->players()
+                ->where('team', 'mafia')
+                ->where('is_alive', true)
+                ->count();
+
+            $confirmationsCount = 1 + $proposal->responses()
+                ->where('response', 'confirm')
+                ->whereHas('gamePlayer', function ($query) {
+                    $query->where('is_alive', true);
+                })
+                ->count();
+
+            if ($aliveMafiaCount > 0 && $confirmationsCount >= $aliveMafiaCount) {
+                $proposal->update([
+                    'status' => 'accepted',
+                ]);
+
+                $meeting->update([
+                    'status' => 'completed',
+                    'finished_at' => now(),
+                ]);
+            }
+
+            return $meeting->fresh();
         });
     }
 

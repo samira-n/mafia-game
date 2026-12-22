@@ -5,6 +5,8 @@
         :room-code="roomCode"
         :is-host="isHost"
         :room-mode="roomMode"
+        @left-room="handleLeftRoom"
+        @host-changed="handleHostChanged"
     />
 
     <RoomLobby

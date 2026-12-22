@@ -280,11 +280,6 @@ class MafiaController extends Controller
             ], 404);
         }
 
-        // Проверяем, не истекло ли время собрания.
-        if ($meeting->status === 'open') {
-            $meeting = $mafiaMeetingService->closeExpiredMeeting($meeting);
-        }
-
         // Если собрание завершено, переводим игру к следующему ночному этапу.
         if ($meeting->status === 'completed') {
             $nightTurnService->afterMafiaMeeting($game);
@@ -303,22 +298,6 @@ class MafiaController extends Controller
             ])
             ->latest('id')
             ->first();
-
-        // Вычисляем оставшееся время.
-        $remainingSeconds = 0;
-
-        if ($meeting->status === 'open') {
-            if ($game->paused_at !== null) {
-                // Во время паузы используем сохранённое время.
-                $remainingSeconds = $game->remaining_seconds ?? 0;
-            } else {
-                // В обычном режиме считаем время по дедлайну.
-                $remainingSeconds = max(
-                    0,
-                    now()->diffInSeconds($meeting->deadline_at, false)
-                );
-            }
-        }
 
         // Получаем живых участников команды мафии.
         $mafiaMembers = $game->players()
@@ -342,8 +321,6 @@ class MafiaController extends Controller
                 'id' => $meeting->id,
                 'status' => $meeting->status,
                 'started_at' => $meeting->started_at,
-                'deadline_at' => $meeting->deadline_at,
-                'remaining_seconds' => $remainingSeconds,
             ],
 
             'proposal' => $proposal ? [

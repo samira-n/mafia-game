@@ -14,6 +14,9 @@ use App\Services\VotingService;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use App\Models\GamePlayer;
+use App\Services\MafiaMeetingService;
+use App\Services\NightTurnService;
 
 class RoomController extends Controller
 {
@@ -401,29 +404,9 @@ class RoomController extends Controller
                 ];
             }
 
-            // Ищем открытое совещание текущего раунда.
-            $meeting = $game->mafiaMeetings()
-                ->where('round', $game->round)
-                ->where('status', 'open')
-                ->lockForUpdate()
-                ->first();
-
-            $remainingSeconds = null;
-
-            // Сохраняем оставшееся время совещания.
-            if ($meeting) {
-                $remainingSeconds = max(
-                    0,
-                    (int) now()->diffInSeconds(
-                        $meeting->deadline_at,
-                        false
-                    )
-                );
-            }
-
             // Ставим игру на паузу.
             $game->paused_at = now();
-            $game->remaining_seconds = $remainingSeconds;
+            $game->remaining_seconds = null;
             $game->save();
 
             return [
@@ -481,22 +464,6 @@ class RoomController extends Controller
                 ];
             }
 
-            // Ищем открытое совещание текущего раунда.
-            $meeting = $game->mafiaMeetings()
-                ->where('round', $game->round)
-                ->where('status', 'open')
-                ->lockForUpdate()
-                ->first();
-
-            // Восстанавливаем таймер совещания.
-            if ($meeting && $game->remaining_seconds !== null) {
-                $meeting->deadline_at = now()->addSeconds(
-                    $game->remaining_seconds
-                );
-
-                $meeting->save();
-            }
-
             // Снимаем игру с паузы.
             $game->paused_at = null;
             $game->remaining_seconds = null;
@@ -552,8 +519,8 @@ class RoomController extends Controller
 
         // Получаем участников, не загружая их роли и команды
         $players = $game->players()
-            ->with('roomPlayer:id,nickname,avatar')
-            ->get(['id', 'room_player_id', 'is_alive']);
+            ->with('roomPlayer:id,nickname,avatar,is_host')
+            ->get(['id', 'room_player_id', 'is_alive', 'left_at']);
 
         return response()->json([
             'host' => [
@@ -580,6 +547,8 @@ class RoomController extends Controller
                         'nickname' => $gamePlayer->roomPlayer->nickname,
                         'avatar' => $gamePlayer->roomPlayer->avatar,
                         'is_alive' => $gamePlayer->is_alive,
+                        'is_host' => $gamePlayer->roomPlayer->is_host,
+                        'left_at' => $gamePlayer->left_at,
                     ];
                 }),
             ],
@@ -651,14 +620,15 @@ class RoomController extends Controller
 
         // Получаем всех участников вместе с их никнеймами
         $players = $game->players()
-            ->with('roomPlayer:id,nickname,avatar')
-            ->get([
-                'id',
-                'room_player_id',
-                'role',
-                'team',
-                'is_alive',
-            ]);
+        ->with('roomPlayer:id,nickname,avatar')
+        ->get([
+            'id',
+            'room_player_id',
+            'role',
+            'team',
+            'is_alive',
+            'left_at',
+        ]);
 
         return response()->json([
             'host' => [
@@ -687,6 +657,7 @@ class RoomController extends Controller
                         'role' => $gamePlayer->role,
                         'team' => $gamePlayer->team,
                         'is_alive' => $gamePlayer->is_alive,
+                        'left_at' => $gamePlayer->left_at,
                     ];
                 }),
             ],
@@ -930,11 +901,14 @@ class RoomController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Выход ведущего возможен только до начала игры
+            // Если игра уже началась — удаляем игру и комнату
             if ($lockedRoom->status !== 'waiting') {
+                $lockedRoom->games()->delete();
+                $lockedRoom->delete();
+
                 return [
-                    'success' => false,
-                    'message' => 'Покинуть комнату можно только до начала игры.',
+                    'success' => true,
+                    'room_deleted' => true,
                 ];
             }
 
@@ -993,42 +967,234 @@ class RoomController extends Controller
         ]);
     }
 
-    public function leave(Request $request)
-    {
+    public function leave(
+        Request $request,
+        GameService $gameService,
+        MafiaMeetingService $mafiaMeetingService,
+        NightTurnService $nightTurnService
+    ) {
         $player = $request->attributes->get('roomPlayer');
 
-        // Ведущий должен выходить через отдельный метод leaveHost().
-        if ($player->is_host) {
-            return response()->json([
-                'message' => 'Ведущий должен покидать комнату через специальный метод.',
-            ], 403);
-        }
+        $result = DB::transaction(function () use ($player, $gameService) {
 
-        $result = DB::transaction(function () use ($player) {
-            // Блокируем комнату, чтобы выход не пересёкся с запуском игры.
             $room = Room::whereKey($player->room_id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Удалять игрока можно только из ожидающей комнаты.
-            if ($room->status !== 'waiting') {
-                return false;
+            // Находим активную игру.
+            $game = $room->games()
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
+            // Если игра ещё не началась.
+            if (!$game) {
+
+                if ($room->status !== 'waiting') {
+                    return [
+                        'success' => false,
+                        'message' => 'Невозможно покинуть эту комнату.',
+                    ];
+                }
+
+                // Администратор automatic-комнаты.
+                if ($player->is_host && $room->mode === 'automatic') {
+
+                    $players = $room->players()
+                        ->where('id', '!=', $player->id)
+                        ->get();
+
+                    if ($players->isEmpty()) {
+                        $room->delete();
+
+                        return [
+                            'success' => true,
+                            'room_deleted' => true,
+                        ];
+                    }
+
+                    $newHost = $players->random();
+
+                    $player->is_host = false;
+                    $player->save();
+
+                    $newHost->is_host = true;
+                    $newHost->save();
+
+                    $room->host_nickname = $newHost->nickname;
+                    $room->host_token_hash = $newHost->token_hash;
+                    $room->save();
+
+                    RoomPlayer::whereKey($player->id)->delete();
+
+                    return [
+                        'success' => true,
+                        'room_deleted' => false,
+                        'message' => 'Административные права переданы другому участнику.',
+                    ];
+                }
+
+                if ($player->is_host) {
+                    return [
+                        'success' => false,
+                        'message' => 'Ведущий должен покидать комнату через специальный метод.',
+                    ];
+                }
+
+                RoomPlayer::whereKey($player->id)->delete();
+
+                return [
+                    'success' => true,
+                    'room_deleted' => false,
+                ];
             }
 
-            // Удаляем запись участника.
-            RoomPlayer::whereKey($player->id)->delete();
+            // Во время игры выход ведущего moderator запрещён.
+            if ($player->is_host && $room->mode === 'moderator') {
+                return [
+                    'success' => false,
+                    'message' => 'Ведущий не может покинуть активную игру.',
+                ];
+            }
 
-            return true;
+            // Находим игровую запись участника.
+            $gamePlayer = $game->players()
+                ->where('room_player_id', $player->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$gamePlayer) {
+                return [
+                    'success' => false,
+                    'message' => 'Вы не участвуете в этой игре.',
+                ];
+            }
+
+            // Если игрок уже покинул игру.
+            if ($gamePlayer->left_at !== null) {
+                return [
+                    'success' => false,
+                    'message' => 'Вы уже покинули игру.',
+                ];
+            }
+
+            // Исключаем игрока из партии.
+            $gamePlayer->update([
+                'is_alive' => false,
+                'left_at' => now(),
+            ]);
+
+            // Передаём административные права создателя automatic-комнаты.
+            if ($player->is_host && $room->mode === 'automatic') {
+
+                $newHostCandidates = $game->players()
+                    ->where('is_alive', true)
+                    ->whereNull('left_at')
+                    ->where('id', '!=', $gamePlayer->id)
+                    ->with('roomPlayer')
+                    ->get()
+                    ->filter(fn ($gp) => $gp->roomPlayer !== null);
+
+                $newHostGamePlayer = $newHostCandidates->isNotEmpty()
+                    ? $newHostCandidates->random()
+                    : null;
+
+                if ($newHostGamePlayer) {
+
+                    $newHost = $newHostGamePlayer->roomPlayer;
+
+                    $room->players()
+                        ->where('is_host', true)
+                        ->update(['is_host' => false]);
+
+                    $newHost->is_host = true;
+                    $newHost->save();
+
+                    $room->host_nickname = $newHost->nickname;
+                    $room->host_token_hash = $newHost->token_hash;
+                    $room->save();
+
+                } else {
+
+                    // Если живых участников не осталось,
+                    // отзываем старый административный токен.
+                    $room->host_token_hash = hash('sha256', Str::random(64));
+                    $room->save();
+
+                    $player->is_host = false;
+                    $player->save();
+                }
+            }
+
+            // Проверяем, завершилась ли игра после выхода.
+            $winner = $gameService->checkWinner($game);
+
+            if ($winner !== null) {
+                $game->update([
+                    'status' => 'finished',
+                    'winner' => $winner,
+                    'finished_at' => now(),
+                    'night_step' => null,
+                ]);
+            }
+
+            // Проверяем, остались ли участники в комнате.
+            $remainingPlayers = $game->players()
+                ->whereNull('left_at')
+                ->count();
+
+            if ($remainingPlayers === 0) {
+                // Сначала удаляем партии, чтобы не нарушить внешний ключ.
+                $room->games()->delete();
+
+                // Затем удаляем саму комнату.
+                $room->delete();
+
+                return [
+                    'success' => true,
+                    'room_deleted' => true,
+                    'game_finished' => true,
+                ];
+            }
+
+            return [
+                'success' => true,
+                'room_deleted' => false,
+                'game_id' => $game->id,
+                'game_finished' => $winner !== null,
+            ];
         });
 
-        if (!$result) {
+        if (!$result['success']) {
             return response()->json([
-                'message' => 'Покинуть комнату таким способом можно только до начала игры.',
+                'message' => $result['message'],
             ], 409);
         }
 
+        // Обрабатываем незавершённое совещание мафии.
+        if (!empty($result['game_id']) && empty($result['game_finished'])) {
+
+            $gamePlayer = GamePlayer::query()
+                ->where('game_id', $result['game_id'])
+                ->where('room_player_id', $player->id)
+                ->first();
+
+            if ($gamePlayer) {
+                $meeting = $mafiaMeetingService->handlePlayerLeaving($gamePlayer);
+
+                if ($meeting && $meeting->status === 'completed') {
+                    $game = $gamePlayer->game;
+
+                    $nightTurnService->afterMafiaMeeting($game);
+                }
+            }
+        }
+
         return response()->json([
-            'message' => 'Вы успешно покинули комнату.',
+            'message' => !empty($result['room_deleted'])
+                ? 'Комната удалена.'
+                : 'Вы успешно покинули игру.',
+            'room_deleted' => $result['room_deleted'] ?? false,
         ]);
     }
 
