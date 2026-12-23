@@ -212,13 +212,51 @@ export const gameService = {
         return response.data;
     },
 
-    // Проголосовать
+        // Сохранить или изменить предварительный голос
     async vote(code, targetId) {
         const token = sessionStorage.getItem('mafia_player_token');
 
         const response = await api.post(
             `/rooms/${code}/vote`,
             { target_id: targetId },
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+
+    // Подтвердить голос
+    async confirmVote(code) {
+        const token = sessionStorage.getItem('mafia_player_token');
+
+        const response = await api.post(
+            `/rooms/${code}/vote/confirm`,
+            {},
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+
+    // Отменить предварительный голос
+    async cancelVote(code) {
+        const token = sessionStorage.getItem('mafia_player_token');
+
+        const response = await api.post(
+            `/rooms/${code}/vote/cancel`,
+            {},
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+
+    // Получить публичное состояние голосования
+    async getVotingState(code) {
+        const token = sessionStorage.getItem('mafia_player_token');
+
+        const response = await api.get(
+            `/rooms/${code}/vote`,
             authHeaders(token)
         );
 

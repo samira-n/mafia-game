@@ -125,6 +125,7 @@ const votingLoading = ref(false);
 const votingError = ref('');
 const votingMessage = ref('');
 const selectedVoteTargetId = ref(null);
+const votingState = ref(null);
 
 const selectedTargetId = ref(null);
 const doctorSelectedTargetId = ref(null);
@@ -283,6 +284,20 @@ const currentPlayer = computed(() => {
     );
 });
 
+// Предварительный голос текущего игрока.
+const myVote = computed(() =>
+    votingState.value?.votes?.find(
+        vote => Number(vote.voter_id) === Number(currentPlayer.value?.id)
+    ) ?? null
+);
+
+// Можно ли менять или подтверждать свой выбор.
+const canEditVote = computed(() =>
+    isAlive.value &&
+    game.value?.phase === 'voting' &&
+    !myVote.value?.is_confirmed
+);
+
 const isProposalAuthor = computed(() => {
     return mafiaProposal.value &&
         currentPlayer.value &&
@@ -357,6 +372,7 @@ async function fetchGame() {
             game.value = gameData;
             transitionStartedAt.value = gameData.transition_started_at ?? null;
             players.value = gameData.players ?? [];
+            votingState.value = gameData.voting_state ?? null;
         } else {
             result = await gameService.getGame(
                 props.roomCode,
@@ -451,6 +467,18 @@ async function fetchGame() {
                     props.roomCode
                 );
             }
+
+            // Загружаем публичное состояние голосования.
+            if (
+                gameData.status === 'active' &&
+                gameData.phase === 'voting'
+            ) {
+                votingState.value = await gameService.getVotingState(
+                    props.roomCode
+                );
+            } else {
+                votingState.value = null;
+            }
         }
     } catch (err) {
         console.error('Ошибка загрузки игры:', err);
@@ -543,6 +571,80 @@ async function commissionerConfirm() {
             'Не удалось подтвердить результат проверки.';
     } finally {
         commissionerActionLoading.value = false;
+    }
+}
+
+// Сохранить или изменить предварительный голос.
+async function submitVote(targetId) {
+    if (votingLoading.value) return;
+
+    votingLoading.value = true;
+    votingError.value = '';
+    votingMessage.value = '';
+
+    try {
+        await gameService.vote(props.roomCode, targetId);
+
+        selectedVoteTargetId.value = targetId;
+        votingMessage.value = 'Предварительный выбор сохранён.';
+
+        votingState.value = await gameService.getVotingState(
+            props.roomCode
+        );
+    } catch (err) {
+        votingError.value =
+            err.response?.data?.message ||
+            'Не удалось сохранить голос.';
+    } finally {
+        votingLoading.value = false;
+    }
+}
+
+// Окончательно подтвердить голос.
+async function confirmVote() {
+    if (votingLoading.value) return;
+
+    votingLoading.value = true;
+    votingError.value = '';
+    votingMessage.value = '';
+
+    try {
+        const result = await gameService.confirmVote(props.roomCode);
+
+        votingMessage.value = result.message || 'Голос подтверждён.';
+        await fetchGame();
+    } catch (err) {
+        votingError.value =
+            err.response?.data?.message ||
+            'Не удалось подтвердить голос.';
+    } finally {
+        votingLoading.value = false;
+    }
+}
+
+// Отменить предварительный выбор.
+async function cancelVote() {
+    if (votingLoading.value) return;
+
+    votingLoading.value = true;
+    votingError.value = '';
+    votingMessage.value = '';
+
+    try {
+        await gameService.cancelVote(props.roomCode);
+
+        selectedVoteTargetId.value = null;
+        votingMessage.value = 'Предварительный выбор отменён.';
+
+        votingState.value = await gameService.getVotingState(
+            props.roomCode
+        );
+    } catch (err) {
+        votingError.value =
+            err.response?.data?.message ||
+            'Не удалось отменить голос.';
+    } finally {
+        votingLoading.value = false;
     }
 }
 
@@ -1199,7 +1301,149 @@ onUnmounted(() => {
                         </p>
                     </div>
                 </section>
+
             </template>
+                            <!-- Публичная панель голосования -->
+                <section
+                    v-if="game.phase === 'voting' && votingState"
+                    class="mafia-panel"
+                >
+                    <div class="mafia-modal">
+                        <div class="mafia-panel-header">
+                            <p class="eyebrow">{{ roundLabel }}</p>
+                            <h2>Голосование города</h2>
+                            <p>
+                                Каждый видит выбор остальных игроков.
+                            </p>
+                        </div>
+
+                        <div class="voting-progress">
+                            Подтвердили голос:
+                            <strong>
+                                {{ votingState.confirmed_count }}
+                                / {{ votingState.alive_count }}
+                            </strong>
+                        </div>
+
+                        <div class="voting-list">
+                            <h3>Голоса игроков</h3>
+
+                            <div
+                                v-for="vote in votingState.votes"
+                                :key="vote.voter_id"
+                                class="voting-player"
+                            >
+                                <span>{{ vote.voter_nickname }}</span>
+
+                                <span class="voting-choice">
+                                    {{ vote.abstained
+                                        ? 'Воздержался'
+                                        : vote.target_nickname
+                                    }}
+                                </span>
+
+                                <span
+                                    :class="vote.is_confirmed
+                                        ? 'voting-confirmed'
+                                        : 'voting-pending'"
+                                >
+                                    {{ vote.is_confirmed
+                                        ? '✓ Готово'
+                                        : 'Думает'
+                                    }}
+                                </span>
+                            </div>
+
+                            <div
+                                v-for="player in votingState.pending_players"
+                                :key="player.player_id"
+                                class="voting-player"
+                            >
+                                <span>{{ player.nickname }}</span>
+                                <span class="voting-pending">
+                                    Ещё не выбрал
+                                </span>
+                            </div>
+                        </div>
+
+                        <div v-if="canEditVote" class="voting-actions">
+                            <h3>Ваш выбор</h3>
+
+                            <div class="target-list">
+                                <button
+                                    v-for="player in players.filter(player => player.is_alive)"
+                                    :key="player.id"
+                                    type="button"
+                                    class="target-button"
+                                    :class="{
+                                        selected: Number(myVote?.target_id) === Number(player.id)
+                                    }"
+                                    :disabled="!!game.paused_at || votingLoading"
+                                    @click="submitVote(player.id)"
+                                >
+                                    {{ player.nickname }}
+                                </button>
+                            </div>
+
+                            <button
+                                type="button"
+                                class="target-button"
+                                :class="{ selected: myVote?.abstained }"
+                                :disabled="!!game.paused_at || votingLoading"
+                                @click="submitVote(null)"
+                            >
+                                Воздержаться
+                            </button>
+
+                            <div class="mafia-actions">
+                                <button
+                                    type="button"
+                                    class="mafia-button primary"
+                                    :disabled="
+                                        !!game.paused_at ||
+                                        !myVote ||
+                                        votingLoading
+                                    "
+                                    @click="confirmVote"
+                                >
+                                    {{ votingLoading
+                                        ? 'Подождите...'
+                                        : 'Готово'
+                                    }}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    class="mafia-button"
+                                    :disabled="
+                                        !!game.paused_at ||
+                                        !myVote ||
+                                        votingLoading
+                                    "
+                                    @click="cancelVote"
+                                >
+                                    Отменить голос
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-else-if="myVote?.is_confirmed" class="waiting-message">
+                            Вы подтвердили свой голос. Изменить его уже нельзя.
+                        </div>
+
+                        <div v-else-if="!isModerator && !isAlive" class="waiting-message">
+                            Вы выбыли и можете наблюдать за голосованием.
+                        </div>
+
+                        <p v-if="votingMessage" class="mafia-message">
+                            {{ votingMessage }}
+                        </p>
+
+                        <p v-if="votingError" class="mafia-error">
+                            {{ votingError }}
+                        </p>
+                    </div>
+                </section>
         </main>
     </div>
 </template>
@@ -2296,5 +2540,99 @@ onUnmounted(() => {
     width: 100%;
     margin-top: 15px;
     letter-spacing: 3px;
+}
+
+/* Публичное голосование */
+
+.voting-progress {
+    margin: 20px 0;
+    padding: 14px;
+    background: rgba(181, 139, 84, 0.1);
+    border: 1px solid rgba(181, 139, 84, 0.3);
+    border-radius: 8px;
+    color: #d8c6ad;
+    text-align: center;
+}
+
+.voting-progress strong {
+    color: #d6ad70;
+    margin-left: 6px;
+}
+
+.voting-list {
+    margin-top: 24px;
+}
+
+.voting-list h3,
+.voting-actions h3 {
+    margin-bottom: 14px;
+    color: #d6ad70;
+    font-family: Georgia, serif;
+}
+
+.voting-player {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    margin-bottom: 8px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    color: #f2e9df;
+}
+
+.voting-choice {
+    color: #d6ad70;
+    text-align: center;
+}
+
+.voting-confirmed {
+    color: #22c55e;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.voting-pending {
+    color: #a69b8e;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.voting-actions {
+    margin-top: 28px;
+}
+
+.voting-actions > .target-button {
+    width: 100%;
+    margin-top: 10px;
+}
+
+.voting-actions .mafia-actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 18px;
+}
+
+.voting-actions .mafia-actions button {
+    flex: 1;
+}
+
+@media (max-width: 600px) {
+    .voting-player {
+        grid-template-columns: 1fr auto;
+        gap: 8px;
+    }
+
+    .voting-choice {
+        grid-column: 1 / -1;
+        text-align: left;
+    }
+
+    .voting-actions .mafia-actions {
+        flex-direction: column;
+    }
 }
 </style>

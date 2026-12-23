@@ -633,6 +633,60 @@ class RoomController extends Controller
             'left_at',
         ]);
 
+        // Публичное состояние голосования для ведущего.
+        $votingState = null;
+
+        if ($game->phase === 'voting') {
+            $votes = \App\Models\Vote::with([
+                'voter.roomPlayer',
+                'target.roomPlayer',
+            ])
+                ->where('game_id', $game->id)
+                ->where('round', $game->round)
+                ->get();
+
+            $publicVotes = $votes->map(function ($vote) {
+                return [
+                    'voter_id' => $vote->voter_id,
+                    'voter_nickname' => $vote->voter?->roomPlayer?->nickname,
+                    'target_id' => $vote->target_id,
+                    'target_nickname' => $vote->target?->roomPlayer?->nickname,
+                    'abstained' => $vote->target_id === null,
+                    'is_confirmed' => $vote->is_confirmed,
+                ];
+            })->values();
+
+            $alivePlayers = $players
+                ->where('is_alive', true)
+                ->whereNull('left_at');
+
+            $votedPlayerIds = $votes->pluck('voter_id');
+
+            $pendingPlayers = $alivePlayers
+                ->whereNotIn('id', $votedPlayerIds)
+                ->map(function ($alivePlayer) {
+                    return [
+                        'player_id' => $alivePlayer->id,
+                        'nickname' => $alivePlayer->roomPlayer?->nickname,
+                    ];
+                })
+                ->values();
+
+            $confirmedCount = $votes->where('is_confirmed', true)->count();
+            $aliveCount = $alivePlayers->count();
+
+            $votingState = [
+                'phase' => $game->phase,
+                'round' => $game->round,
+                'votes' => $publicVotes,
+                'pending_players' => $pendingPlayers,
+                'selected_count' => $votes->count(),
+                'confirmed_count' => $confirmedCount,
+                'alive_count' => $aliveCount,
+                'voting_completed' => $confirmedCount === $aliveCount,
+            ];
+        }
+
         return response()->json([
             'host' => [
                 'nickname' => $room->host_nickname,
@@ -665,6 +719,7 @@ class RoomController extends Controller
                         'left_at' => $gamePlayer->left_at,
                     ];
                 }),
+                'voting_state' => $votingState,
             ],
         ]);
     }
@@ -733,27 +788,167 @@ class RoomController extends Controller
         }
 
         // Передаём голос в сервис
-        $result = $votingService->castVote(
+        $vote = $votingService->selectVote(
             $game,
             $gamePlayer,
             $validated['target_id']
         );
 
         return response()->json([
-            'message' => 'Ваш голос принят',
+            'message' => 'Предварительный голос сохранён',
+            'vote' => [
+                'id' => $vote->id,
+                'target_id' => $vote->target_id,
+                'round' => $vote->round,
+                'is_confirmed' => $vote->is_confirmed,
+            ],
+        ]);
+    }
 
+    public function confirmVote(Request $request, VotingService $votingService)
+    {
+        $player = $request->attributes->get('roomPlayer');
+
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        $gamePlayer = $game->players()
+            ->where('room_player_id', $player->id)
+            ->first();
+
+        if (!$gamePlayer) {
+            return response()->json([
+                'message' => 'Игрок не найден в текущей игре',
+            ], 404);
+        }
+
+        $result = $votingService->confirmVote($game, $gamePlayer);
+
+        return response()->json([
+            'message' => 'Голос подтверждён',
             'vote' => [
                 'id' => $result['vote']->id,
                 'target_id' => $result['vote']->target_id,
-                'round' => $result['vote']->round,
+                'is_confirmed' => $result['vote']->is_confirmed,
             ],
-
-            // Завершилось ли голосование
             'voting_completed' => $result['voting_completed'],
-
-            // Результат голосования, если оно завершилось
             'resolution' => $result['resolution'],
-        ], 201);
+        ]);
+    }
+
+    public function cancelVote(Request $request, VotingService $votingService)
+    {
+        $player = $request->attributes->get('roomPlayer');
+
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        $gamePlayer = $game->players()
+            ->where('room_player_id', $player->id)
+            ->first();
+
+        if (!$gamePlayer) {
+            return response()->json([
+                'message' => 'Игрок не найден в текущей игре',
+            ], 404);
+        }
+
+        $votingService->cancelVote($game, $gamePlayer);
+
+        return response()->json([
+            'message' => 'Предварительный голос отменён',
+        ]);
+    }
+
+    public function votingState(Request $request)
+    {
+        $player = $request->attributes->get('roomPlayer');
+
+        $game = $player->room->games()
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if (!$game) {
+            return response()->json([
+                'message' => 'Активная игра не найдена',
+            ], 404);
+        }
+
+        $gamePlayer = $game->players()
+            ->where('room_player_id', $player->id)
+            ->first();
+
+        if (!$gamePlayer) {
+            return response()->json([
+                'message' => 'Игрок не найден в текущей игре',
+            ], 404);
+        }
+
+        $votes = \App\Models\Vote::with([
+            'voter.roomPlayer',
+            'target.roomPlayer',
+        ])
+            ->where('game_id', $game->id)
+            ->where('round', $game->round)
+            ->get();
+
+        $publicVotes = $votes->map(function ($vote) {
+            return [
+                'voter_id' => $vote->voter_id,
+                'voter_nickname' => $vote->voter?->roomPlayer?->nickname,
+                'target_id' => $vote->target_id,
+                'target_nickname' => $vote->target?->roomPlayer?->nickname,
+                'abstained' => $vote->target_id === null,
+                'is_confirmed' => $vote->is_confirmed,
+            ];
+        })->values();
+
+        $alivePlayers = $game->players()
+            ->with('roomPlayer')
+            ->where('is_alive', true)
+            ->whereNull('left_at')
+            ->get();
+
+        $votedPlayerIds = $votes->pluck('voter_id');
+
+        $pendingPlayers = $alivePlayers
+            ->whereNotIn('id', $votedPlayerIds)
+            ->map(function ($alivePlayer) {
+                return [
+                    'player_id' => $alivePlayer->id,
+                    'nickname' => $alivePlayer->roomPlayer?->nickname,
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'phase' => $game->phase,
+            'round' => $game->round,
+            'votes' => $publicVotes,
+            'pending_players' => $pendingPlayers,
+            'selected_count' => $votes->count(),
+            'confirmed_count' => $votes->where('is_confirmed', true)->count(),
+            'alive_count' => $alivePlayers->count(),
+            'voting_completed' => $votes->where('is_confirmed', true)->count()
+                === $alivePlayers->count(),
+        ]);
     }
 
     public function transferHost(Request $request)

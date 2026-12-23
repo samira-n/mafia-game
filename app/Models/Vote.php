@@ -12,12 +12,14 @@ class Vote extends Model
         'voter_id',
         'target_id',
         'round',
+        'is_confirmed',
     ];
 
     protected function casts(): array
     {
         return [
             'round' => 'integer',
+            'is_confirmed' => 'boolean',
         ];
     }
 

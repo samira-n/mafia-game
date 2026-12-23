@@ -90,8 +90,8 @@ class MafiaMeetingServiceTest extends TestCase
         $this->assertSame($game->id, $meeting->game_id);
     }
 
-    // Проверяем, что таймер устанавливается ровно на 60 секунд.
-    public function test_meeting_deadline_is_60_seconds_after_start(): void
+    // Проверяем, что совещание не имеет ограничения по времени.
+    public function test_meeting_has_no_time_limit(): void
     {
         $game = $this->createTestGame();
 
@@ -102,7 +102,9 @@ class MafiaMeetingServiceTest extends TestCase
         $difference = $meeting->deadline_at->getTimestamp()
             - $meeting->started_at->getTimestamp();
 
-        $this->assertSame(60, $difference);
+        $this->assertSame(0, $difference);
+        $this->assertSame('open', $meeting->status);
+        $this->assertNull($meeting->finished_at);
     }
 
     // Проверяем, что повторный вызов не создаёт новое совещание.
@@ -160,8 +162,8 @@ class MafiaMeetingServiceTest extends TestCase
         $service->startMeeting($game);
     }
 
-    // Если время истекло, непринятое предложение автоматически принимается.
-    public function test_expired_meeting_rejects_pending_proposal(): void
+    // Совещание с ожидающим предложением не закрывается автоматически.
+    public function test_meeting_with_pending_proposal_remains_open(): void
     {
         $game = $this->createTestGame();
 
@@ -183,17 +185,15 @@ class MafiaMeetingServiceTest extends TestCase
             'status' => 'pending',
         ]);
 
-        Carbon::setTestNow($meeting->deadline_at->copy()->addSecond());
-
         $result = $service->closeExpiredMeeting($meeting);
 
-        $this->assertSame('completed', $result->status);
-        $this->assertSame('rejected', $proposal->fresh()->status);
-        $this->assertNotNull($result->finished_at);
+        $this->assertSame('open', $result->status);
+        $this->assertSame('pending', $proposal->fresh()->status);
+        $this->assertNull($result->finished_at);
     }
 
-    // Если предложение отклонено, убийства не происходит.
-    public function test_expired_meeting_does_not_accept_rejected_proposal(): void
+    // Отклонённое предложение не закрывает совещание.
+    public function test_meeting_with_rejected_proposal_remains_open(): void
     {
         $game = $this->createTestGame();
 
@@ -215,16 +215,15 @@ class MafiaMeetingServiceTest extends TestCase
             'status' => 'rejected',
         ]);
 
-        Carbon::setTestNow($meeting->deadline_at->copy()->addSecond());
-
         $result = $service->closeExpiredMeeting($meeting);
 
-        $this->assertSame('completed', $result->status);
+        $this->assertSame('open', $result->status);
         $this->assertSame('rejected', $proposal->fresh()->status);
+        $this->assertNull($result->finished_at);
     }
 
-    // Если предложений не было, совещание завершается без убийства.
-    public function test_expired_meeting_without_proposals_is_completed(): void
+    // Совещание без предложений остаётся открытым.
+    public function test_meeting_without_proposals_remains_open(): void
     {
         $game = $this->createTestGame();
 
@@ -232,13 +231,28 @@ class MafiaMeetingServiceTest extends TestCase
 
         $meeting = $service->startMeeting($game);
 
-        Carbon::setTestNow($meeting->deadline_at->copy()->addSecond());
+        $result = $service->closeExpiredMeeting($meeting);
+
+        $this->assertSame('open', $result->status);
+        $this->assertNull($result->proposals()->first());
+        $this->assertNull($result->finished_at);
+    }
+
+    // Совещание не закрывается автоматически после условного истечения дедлайна.
+    public function test_meeting_is_not_closed_after_deadline(): void
+    {
+        $game = $this->createTestGame();
+
+        $service = new MafiaMeetingService();
+
+        $meeting = $service->startMeeting($game);
+
+        Carbon::setTestNow($meeting->started_at->copy()->addHours(24));
 
         $result = $service->closeExpiredMeeting($meeting);
 
-        $this->assertSame('completed', $result->status);
-        $this->assertNull($result->proposals()->first());
-        $this->assertNotNull($result->finished_at);
+        $this->assertSame('open', $result->status);
+        $this->assertNull($result->finished_at);
     }
 
     // До истечения времени совещание остаётся открытым.

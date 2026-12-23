@@ -72,9 +72,9 @@ class VotingApiTest extends TestCase
             ]
         );
 
-        $response->assertCreated()
+        $response->assertOk()
             ->assertJson([
-                'message' => 'Ваш голос принят',
+                'message' => 'Предварительный голос сохранён',
                 'vote' => [
                     'target_id' => $players[1]->id,
                     'round' => 1,
@@ -86,6 +86,7 @@ class VotingApiTest extends TestCase
             'voter_id' => $players[0]->id,
             'target_id' => $players[1]->id,
             'round' => 1,
+            'is_confirmed' => false,
         ]);
     }
 
@@ -103,17 +104,18 @@ class VotingApiTest extends TestCase
             ]
         );
 
-        $response->assertCreated();
+        $response->assertOk();
 
         $this->assertDatabaseHas('votes', [
             'game_id' => $game->id,
             'voter_id' => $players[0]->id,
             'target_id' => null,
             'round' => 1,
+            'is_confirmed' => false,
         ]);
     }
 
-    public function test_player_cannot_vote_twice(): void
+    public function test_player_can_change_preliminary_vote(): void
     {
         [$room, $game, $players] = $this->createVotingGame();
 
@@ -121,7 +123,91 @@ class VotingApiTest extends TestCase
             "/api/rooms/{$room->code}/vote",
             ['target_id' => $players[1]->id],
             ['Authorization' => 'Bearer player-token-1']
-        )->assertCreated();
+        )->assertOk();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => $players[2]->id],
+            ['Authorization' => 'Bearer player-token-1']
+        )->assertOk();
+
+        $this->assertDatabaseCount('votes', 1);
+
+        $this->assertDatabaseHas('votes', [
+            'game_id' => $game->id,
+            'voter_id' => $players[0]->id,
+            'target_id' => $players[2]->id,
+            'round' => 1,
+            'is_confirmed' => false,
+        ]);
+    }
+
+    public function test_player_can_confirm_vote(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => $players[1]->id],
+            ['Authorization' => 'Bearer player-token-1']
+        )->assertOk();
+
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            ['Authorization' => 'Bearer player-token-1']
+        );
+
+        $response->assertOk();
+
+        $this->assertDatabaseHas('votes', [
+            'game_id' => $game->id,
+            'voter_id' => $players[0]->id,
+            'target_id' => $players[1]->id,
+            'is_confirmed' => true,
+        ]);
+    }
+
+    public function test_player_can_cancel_preliminary_vote(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => $players[1]->id],
+            ['Authorization' => 'Bearer player-token-1']
+        )->assertOk();
+
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/vote/cancel",
+            [],
+            ['Authorization' => 'Bearer player-token-1']
+        );
+
+        $response->assertOk();
+
+        $this->assertDatabaseMissing('votes', [
+            'game_id' => $game->id,
+            'voter_id' => $players[0]->id,
+            'round' => 1,
+        ]);
+    }
+
+    public function test_player_cannot_change_confirmed_vote(): void
+    {
+        [$room, $game, $players] = $this->createVotingGame();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => $players[1]->id],
+            ['Authorization' => 'Bearer player-token-1']
+        )->assertOk();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            ['Authorization' => 'Bearer player-token-1']
+        )->assertOk();
 
         $this->postJson(
             "/api/rooms/{$room->code}/vote",
@@ -129,7 +215,18 @@ class VotingApiTest extends TestCase
             ['Authorization' => 'Bearer player-token-1']
         )->assertUnprocessable();
 
-        $this->assertDatabaseCount('votes', 1);
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote/cancel",
+            [],
+            ['Authorization' => 'Bearer player-token-1']
+        )->assertUnprocessable();
+
+        $this->assertDatabaseHas('votes', [
+            'game_id' => $game->id,
+            'voter_id' => $players[0]->id,
+            'target_id' => $players[1]->id,
+            'is_confirmed' => true,
+        ]);
     }
 
     public function test_player_cannot_vote_for_eliminated_player(): void
@@ -200,6 +297,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $players[$index]->id,
                 'target_id' => $players[4]->id,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -209,6 +307,7 @@ class VotingApiTest extends TestCase
             'voter_id' => $players[3]->id,
             'target_id' => $players[2]->id,
             'round' => 1,
+            'is_confirmed' => true,
         ]);
 
         // Пятый игрок воздержался
@@ -217,6 +316,7 @@ class VotingApiTest extends TestCase
             'voter_id' => $players[4]->id,
             'target_id' => null,
             'round' => 1,
+            'is_confirmed' => true,
         ]);
 
         $result = app(\App\Services\VotingService::class)
@@ -244,6 +344,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $players[$index]->id,
                 'target_id' => $players[4]->id,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -254,6 +355,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $players[$index]->id,
                 'target_id' => $players[3]->id,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -263,6 +365,7 @@ class VotingApiTest extends TestCase
             'voter_id' => $players[4]->id,
             'target_id' => null,
             'round' => 1,
+            'is_confirmed' => true,
         ]);
 
         $result = app(\App\Services\VotingService::class)
@@ -287,6 +390,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $player->id,
                 'target_id' => null,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -312,6 +416,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $players[$i]->id,
                 'target_id' => $players[4]->id,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -331,6 +436,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $player->id,
                 'target_id' => $players[4]->id,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -350,6 +456,7 @@ class VotingApiTest extends TestCase
                 'voter_id' => $players[$i]->id,
                 'target_id' => $players[4]->id,
                 'round' => 1,
+                'is_confirmed' => true,
             ]);
         }
 
@@ -359,6 +466,7 @@ class VotingApiTest extends TestCase
             'voter_id' => $players[4]->id,
             'target_id' => null,
             'round' => 1,
+            'is_confirmed' => true,
         ]);
 
         $votingService = app(VotingService::class);
@@ -379,21 +487,41 @@ class VotingApiTest extends TestCase
         // Остальные игроки — мирные жители
         // Все голосуют против мафии, кроме неё самой
         for ($i = 1; $i < 5; $i++) {
+            $headers = [
+                'Authorization' => "Bearer player-token-" . ($i + 1),
+            ];
+
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => $players[0]->id],
-                ['Authorization' => "Bearer player-token-" . ($i + 1)]
-            )->assertCreated();
+                $headers
+            )->assertOk();
+
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         // Мафия воздерживается
-        $response = $this->postJson(
+        $headers = [
+            'Authorization' => 'Bearer player-token-1',
+        ];
+
+        $this->postJson(
             "/api/rooms/{$room->code}/vote",
             ['target_id' => null],
-            ['Authorization' => 'Bearer player-token-1']
+            $headers
+        )->assertOk();
+
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            $headers
         );
 
-        $response->assertCreated()
+        $response->assertOk()
             ->assertJson([
                 'voting_completed' => true,
                 'resolution' => [
@@ -426,21 +554,41 @@ class VotingApiTest extends TestCase
 
         // Оба мафиози и один мирный голосуют против второго мирного.
         foreach ([0, 1, 3] as $index) {
+            $headers = [
+                'Authorization' => 'Bearer player-token-' . ($index + 1),
+            ];
+
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => $players[2]->id],
-                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
-            )->assertCreated();
+                $headers
+            )->assertOk();
+
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         // Второй мирный воздерживается
-        $response = $this->postJson(
+        $headers = [
+            'Authorization' => 'Bearer player-token-3',
+        ];
+
+        $this->postJson(
             "/api/rooms/{$room->code}/vote",
             ['target_id' => null],
-            ['Authorization' => 'Bearer player-token-3']
+            $headers
+        )->assertOk();
+
+        $response = $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            $headers
         );
 
-        $response->assertCreated()
+        $response->assertOk()
             ->assertJson([
                 'voting_completed' => true,
                 'resolution' => [
@@ -469,18 +617,24 @@ class VotingApiTest extends TestCase
             'team' => 'mafia',
         ]);
 
-        // Все голосуют против второго игрока.
-        // Второй игрок воздерживается.
         for ($i = 0; $i < 5; $i++) {
             $targetId = $i === 1 ? null : $players[1]->id;
 
-            $response = $this->postJson(
+            $headers = [
+                'Authorization' => 'Bearer player-token-' . ($i + 1),
+            ];
+
+            $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => $targetId],
-                ['Authorization' => 'Bearer player-token-' . ($i + 1)]
-            );
+                $headers
+            )->assertOk();
 
-            $response->assertCreated();
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         $this->assertDatabaseHas('games', [
@@ -504,19 +658,39 @@ class VotingApiTest extends TestCase
 
         // Первые четыре игрока голосуют против пятого.
         for ($i = 0; $i < 4; $i++) {
+            $headers = [
+                'Authorization' => 'Bearer player-token-' . ($i + 1),
+            ];
+
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => $players[4]->id],
-                ['Authorization' => 'Bearer player-token-' . ($i + 1)]
-            )->assertCreated();
+                $headers
+            )->assertOk();
+
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         // Пятый игрок воздерживается.
+        $headers = [
+            'Authorization' => 'Bearer player-token-5',
+        ];
+
         $this->postJson(
             "/api/rooms/{$room->code}/vote",
             ['target_id' => null],
-            ['Authorization' => 'Bearer player-token-5']
-        )->assertCreated();
+            $headers
+        )->assertOk();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            $headers
+        )->assertOk();
 
         // Проверяем переход к следующей ночи.
         $this->assertDatabaseHas('games', [
@@ -562,28 +736,58 @@ class VotingApiTest extends TestCase
 
         // Два голоса за пятого игрока
         foreach ([0, 1] as $index) {
-            $this->postJson(
-                "/api/rooms/{$room->code}/vote",
-                ['target_id' => $players[4]->id],
-                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
-            )->assertCreated();
-        }
+        $headers = [
+            'Authorization' => 'Bearer player-token-' . ($index + 1),
+        ];
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote",
+            ['target_id' => $players[4]->id],
+            $headers
+        )->assertOk();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            $headers
+        )->assertOk();
+    }
 
         // Два голоса за второго игрока
         foreach ([2, 3] as $index) {
+            $headers = [
+                'Authorization' => 'Bearer player-token-' . ($index + 1),
+            ];
+
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => $players[1]->id],
-                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
-            )->assertCreated();
+                $headers
+            )->assertOk();
+
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         // Пятый игрок воздерживается
+        $headers = [
+            'Authorization' => 'Bearer player-token-5',
+        ];
+
         $this->postJson(
             "/api/rooms/{$room->code}/vote",
             ['target_id' => null],
-            ['Authorization' => 'Bearer player-token-5']
-        )->assertCreated();
+            $headers
+        )->assertOk();
+
+        $this->postJson(
+            "/api/rooms/{$room->code}/vote/confirm",
+            [],
+            $headers
+        )->assertOk();
 
         $this->assertDatabaseHas('games', [
             'id' => $game->id,
@@ -609,11 +813,21 @@ class VotingApiTest extends TestCase
         ]);
 
         foreach ($players as $index => $player) {
+            $headers = [
+                'Authorization' => 'Bearer player-token-' . ($index + 1),
+            ];
+
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => null],
-                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
-            )->assertCreated();
+                $headers
+            )->assertOk();
+
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         $this->assertDatabaseHas('games', [
@@ -645,11 +859,21 @@ class VotingApiTest extends TestCase
 
         // Все игроки воздерживаются
         foreach ($players as $index => $player) {
+            $headers = [
+                'Authorization' => 'Bearer player-token-' . ($index + 1),
+            ];
+
             $this->postJson(
                 "/api/rooms/{$room->code}/vote",
                 ['target_id' => null],
-                ['Authorization' => 'Bearer player-token-' . ($index + 1)]
-            )->assertCreated();
+                $headers
+            )->assertOk();
+
+            $this->postJson(
+                "/api/rooms/{$room->code}/vote/confirm",
+                [],
+                $headers
+            )->assertOk();
         }
 
         // Фаза и раунд не изменились

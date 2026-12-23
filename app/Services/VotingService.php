@@ -15,6 +15,204 @@ class VotingService
         private GameService $gameService,
         private MafiaMeetingService $mafiaMeetingService
     ) {}
+
+    public function selectVote(
+        Game $game,
+        GamePlayer $voter,
+        ?int $targetId
+    ): Vote {
+
+        return DB::transaction(function () use (
+            $game,
+            $voter,
+            $targetId
+        ) {
+            $lockedGame = Game::whereKey($game->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
+                $lockedGame->phase !== 'voting'
+            ) {
+                throw ValidationException::withMessages([
+                    'game' => 'Сейчас голосование недоступно',
+                ]);
+            }
+
+            $lockedVoter = GamePlayer::whereKey($voter->id)
+                ->where('game_id', $lockedGame->id)
+                ->firstOrFail();
+
+            if (!$lockedVoter->is_alive) {
+                throw ValidationException::withMessages([
+                    'voter' => 'Выбывший игрок не может голосовать',
+                ]);
+            }
+
+            if ($targetId !== null) {
+                $target = GamePlayer::whereKey($targetId)
+                    ->where('game_id', $lockedGame->id)
+                    ->first();
+
+                if (!$target || !$target->is_alive) {
+                    throw ValidationException::withMessages([
+                        'target_id' => 'Выбранный игрок не существует или выбыл',
+                    ]);
+                }
+            }
+
+            $vote = Vote::where('game_id', $lockedGame->id)
+                ->where('voter_id', $lockedVoter->id)
+                ->where('round', $lockedGame->round)
+                ->lockForUpdate()
+                ->first();
+
+            if ($vote && $vote->is_confirmed) {
+                throw ValidationException::withMessages([
+                    'vote' => 'Вы уже подтвердили свой голос',
+                ]);
+            }
+
+            if (!$vote) {
+                $vote = Vote::create([
+                    'game_id' => $lockedGame->id,
+                    'voter_id' => $lockedVoter->id,
+                    'target_id' => $targetId,
+                    'round' => $lockedGame->round,
+                    'is_confirmed' => false,
+                ]);
+            } else {
+                $vote->update([
+                    'target_id' => $targetId,
+                ]);
+            }
+
+            return $vote;
+        });
+    }
+
+    public function cancelVote(
+        Game $game,
+        GamePlayer $voter
+    ): void {
+
+        DB::transaction(function () use ($game, $voter) {
+
+            $lockedGame = Game::whereKey($game->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
+                $lockedGame->phase !== 'voting'
+            ) {
+                throw ValidationException::withMessages([
+                    'game' => 'Сейчас голосование недоступно',
+                ]);
+            }
+
+            $lockedVoter = GamePlayer::whereKey($voter->id)
+                ->where('game_id', $lockedGame->id)
+                ->firstOrFail();
+
+            if (!$lockedVoter->is_alive) {
+                throw ValidationException::withMessages([
+                    'voter' => 'Выбывший игрок не может отменить голос',
+                ]);
+            }
+
+            $vote = Vote::where('game_id', $lockedGame->id)
+                ->where('voter_id', $lockedVoter->id)
+                ->where('round', $lockedGame->round)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$vote) {
+                throw ValidationException::withMessages([
+                    'vote' => 'У вас ещё нет предварительного голоса',
+                ]);
+            }
+
+            if ($vote->is_confirmed) {
+                throw ValidationException::withMessages([
+                    'vote' => 'Подтверждённый голос нельзя отменить',
+                ]);
+            }
+
+            $vote->delete();
+        });
+    }
+
+    public function confirmVote(
+        Game $game,
+        GamePlayer $voter
+    ): array {
+
+        return DB::transaction(function () use ($game, $voter) {
+
+            $lockedGame = Game::whereKey($game->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                $lockedGame->status !== 'active' ||
+                $lockedGame->paused_at !== null ||
+                $lockedGame->phase !== 'voting'
+            ) {
+                throw ValidationException::withMessages([
+                    'game' => 'Сейчас голосование недоступно',
+                ]);
+            }
+
+            $lockedVoter = GamePlayer::whereKey($voter->id)
+                ->where('game_id', $lockedGame->id)
+                ->firstOrFail();
+
+            if (!$lockedVoter->is_alive) {
+                throw ValidationException::withMessages([
+                    'voter' => 'Выбывший игрок не может голосовать',
+                ]);
+            }
+
+            $vote = Vote::where('game_id', $lockedGame->id)
+                ->where('voter_id', $lockedVoter->id)
+                ->where('round', $lockedGame->round)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$vote) {
+                throw ValidationException::withMessages([
+                    'vote' => 'Сначала выберите игрока или воздержитесь',
+                ]);
+            }
+
+            if ($vote->is_confirmed) {
+                throw ValidationException::withMessages([
+                    'vote' => 'Вы уже подтвердили свой голос',
+                ]);
+            }
+
+            $vote->is_confirmed = true;
+            $vote->save();
+
+            $completed = $this->hasEveryoneVoted($lockedGame);
+
+            $resolution = null;
+
+            if ($completed) {
+                $resolution = $this->resolveVotingLocked($lockedGame);
+            }
+
+            return [
+                'vote' => $vote,
+                'voting_completed' => $completed,
+                'resolution' => $resolution,
+            ];
+        });
+    }
     
     public function castVote(
         Game $game,
@@ -112,25 +310,28 @@ class VotingService
 
     public function hasEveryoneVoted(Game $game): bool
     {
-        // Получаем количество живых игроков
+        // Получаем количество живых игроков.
         $alivePlayersCount = GamePlayer::where('game_id', $game->id)
             ->where('is_alive', true)
+            ->whereNull('left_at')
             ->count();
 
         // Получаем количество живых игроков,
-        // которые уже проголосовали в текущем раунде
-        $votedPlayersCount = Vote::where('game_id', $game->id)
+        // которые подтвердили свой голос в текущем раунде.
+        $confirmedPlayersCount = Vote::where('game_id', $game->id)
             ->where('round', $game->round)
+            ->where('is_confirmed', true)
             ->whereIn(
                 'voter_id',
                 GamePlayer::where('game_id', $game->id)
                     ->where('is_alive', true)
+                    ->whereNull('left_at')
                     ->select('id')
             )
             ->count();
 
         return $alivePlayersCount > 0
-            && $alivePlayersCount === $votedPlayersCount;
+            && $alivePlayersCount === $confirmedPlayersCount;
     }
 
     
@@ -164,6 +365,7 @@ class VotingService
         // Получаем голоса текущего раунда
         $votes = Vote::where('game_id', $lockedGame->id)
             ->where('round', $lockedGame->round)
+            ->where('is_confirmed', true)
             ->get();
 
         // Считаем количество голосов за каждого игрока

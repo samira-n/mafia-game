@@ -93,10 +93,28 @@ Route::middleware('room.player')->get(
     [RoomController::class, 'myGameInfo']
 );
 
-// Отправка голоса
+// Выбор или изменение предварительного голоса
 Route::middleware('room.player')->post(
     '/rooms/{code}/vote',
     [RoomController::class, 'vote']
+);
+
+// Подтверждение голоса кнопкой «Готово»
+Route::middleware('room.player')->post(
+    '/rooms/{code}/vote/confirm',
+    [RoomController::class, 'confirmVote']
+);
+
+// Отмена предварительного голоса
+Route::middleware('room.player')->post(
+    '/rooms/{code}/vote/cancel',
+    [RoomController::class, 'cancelVote']
+);
+
+// Публичное состояние голосования для участников
+Route::middleware('room.player')->get(
+    '/rooms/{code}/vote',
+    [RoomController::class, 'votingState']
 );
 
 // Предложение цели мафией
