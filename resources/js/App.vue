@@ -21,7 +21,7 @@
 
     <main v-else class="landing">
         <div class="background-glow"></div>
-        <div class="background-line"></div>
+        <!-- <div class="background-line"></div> -->
 
         <header class="header">
             <a href="/" class="logo">...</a>
@@ -36,10 +36,6 @@
 
         <section class="hero">
             <div class="hero-content">
-                <div class="eyebrow">
-                    <span></span>
-                    ВАШ ГОРОД. ВАШИ ПРАВИЛА.
-                </div>
 
                 <h1>
                     ГОРОД<br>
@@ -85,19 +81,6 @@
                     <span class="footer-divider"></span>
                     <span>НИКТО НЕ В БЕЗОПАСНОСТИ</span>
                 </div>
-            </div>
-
-            <div class="hero-art">
-                <div class="art-frame">
-                    <div class="art-circle"></div>
-                    <div class="art-number">№ 001</div>
-                    <div class="art-suit">♠</div>
-                    <div class="art-caption">
-                        <span>THE CITY NEVER SLEEPS</span>
-                        <span>EST. 1920</span>
-                    </div>
-                </div>
-                <div class="art-side-text">TRUST NO ONE</div>
             </div>
         </section>
 
@@ -246,7 +229,6 @@
                         @click="createRoom"
                     >
                         {{ loading ? 'Создаём комнату...' : 'Создать комнату' }}
-                        <span v-if="!loading">↗</span>
                     </button>
                 </template>
 
@@ -286,7 +268,6 @@
                         @click="joinRoom"
                     >
                         {{ loading ? 'Подключаемся...' : 'Присоединиться' }}
-                        <span v-if="!loading">↗</span>
                     </button>
                 </template>
 

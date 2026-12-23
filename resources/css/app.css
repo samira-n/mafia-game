@@ -257,14 +257,6 @@ button:disabled {
     background: var(--gold);
 }
 
-.hero-art {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 500px;
-}
-
 .art-frame {
     position: relative;
     display: flex;
@@ -524,10 +516,6 @@ button:disabled {
         grid-template-columns: 1fr 0.75fr;
     }
 
-    .hero-art {
-        min-height: 380px;
-    }
-
     .art-side-text {
         display: none;
     }
@@ -578,10 +566,6 @@ button:disabled {
         font-size: 7px;
     }
 
-    .hero-art {
-        min-height: auto;
-        margin-top: 45px;
-    }
 
     .art-frame {
         width: min(300px, 85%);
