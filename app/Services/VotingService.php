@@ -291,11 +291,10 @@ class VotingService
         $game->night_step = 'mafia';
         $game->round++;
         $game->phase_started_at = now();
+        $game->transition_started_at = now();
 
         $game->save();
 
-        // Создаём новое совещание мафии.
-        // Для него автоматически устанавливается новый таймер на 60 секунд.
         $this->mafiaMeetingService->startMeeting($game);
     }
 

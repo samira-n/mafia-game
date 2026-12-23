@@ -536,13 +536,13 @@ class VotingApiTest extends TestCase
         // Проверяем, что игра ожидает ход мафии.
         $this->assertEquals('mafia', $game->fresh()->night_step);
 
-        // Проверяем таймер нового совещания — 60 секунд.
+        // Проверяем, что совещание мафии бессрочное.
         $meeting = \App\Models\MafiaMeeting::where('game_id', $game->id)
             ->where('round', 2)
             ->firstOrFail();
 
         $this->assertEquals(
-            60,
+            0,
             $meeting->started_at->diffInSeconds($meeting->deadline_at)
         );
 

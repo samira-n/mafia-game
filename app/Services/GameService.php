@@ -164,6 +164,7 @@ class GameService
                 'round' => 1,
                 'started_at' => now(),
                 'phase_started_at' => now(),
+                'transition_started_at' => now(),
             ]);
 
             // Назначаем каждому игроку его роль

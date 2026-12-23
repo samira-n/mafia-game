@@ -188,6 +188,7 @@ class NightResolutionService
                 'phase' => 'voting',
                 'phase_started_at' => now(),
                 'night_step' => null,
+                'transition_started_at' => now(),
             ]);
 
             return [

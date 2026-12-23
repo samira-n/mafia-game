@@ -55,6 +55,7 @@ class NightTurnService
             if ($hasDoctor) {
                 $lockedGame->update([
                     'night_step' => 'doctor',
+                    'transition_started_at' => now(),
                 ]);
 
                 return;
@@ -70,6 +71,7 @@ class NightTurnService
             if ($hasCommissioner) {
                 $lockedGame->update([
                     'night_step' => 'commissioner',
+                    'transition_started_at' => now(),
                 ]);
 
                 return;
@@ -129,6 +131,7 @@ class NightTurnService
             if ($hasCommissioner) {
                 $lockedGame->update([
                     'night_step' => 'commissioner',
+                    'transition_started_at' => now(),
                 ]);
 
                 return;

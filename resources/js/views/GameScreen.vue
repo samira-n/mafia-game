@@ -67,6 +67,10 @@ const game = ref(null);
 const myRole = ref(null);
 const players = ref([]);
 const host = ref(null);
+
+// Серверное время начала текущего перехода.
+const transitionStartedAt = ref(null);
+
 const visiblePlayers = computed(() =>
     players.value.filter(player => !player.left_at)
 );
@@ -104,7 +108,26 @@ const mafiaMeeting = ref(null);
 const mafiaProposal = ref(null);
 const mafiaMembers = ref([]);
 
+// Состояние доктора
+const doctorState = ref(null);
+const doctorActionLoading = ref(false);
+const doctorError = ref('');
+const doctorMessage = ref('');
+
+// Состояние комиссара
+const commissionerState = ref(null);
+const commissionerActionLoading = ref(false);
+const commissionerError = ref('');
+const commissionerMessage = ref('');
+
+// Состояние дневного голосования
+const votingLoading = ref(false);
+const votingError = ref('');
+const votingMessage = ref('');
+const selectedVoteTargetId = ref(null);
+
 const selectedTargetId = ref(null);
+const doctorSelectedTargetId = ref(null);
 const mafiaActionLoading = ref(false);
 const mafiaMessage = ref('');
 const mafiaError = ref('');
@@ -114,6 +137,10 @@ const pauseLoading = ref(false);
 const pauseError = ref('');
 
 let pollingTimer = null;
+
+let clockTimer = null;
+const currentTime = ref(Date.now());
+const serverTimeOffset = ref(0);
 
 const roleNames = {
     mafia: 'Мафия',
@@ -144,6 +171,85 @@ const phaseName = computed(() => {
     if (!game.value) return '';
 
     return phaseNames[game.value.phase] || game.value.phase;
+});
+
+const roundLabel = computed(() => {
+    if (!game.value?.round) return '';
+
+    return `РАУНД ${game.value.round}`;
+});
+
+const transitionScene = computed(() => {
+    console.log('TRANSITION DEBUG', {
+        transitionStartedAt: transitionStartedAt.value,
+        currentTime: currentTime.value,
+        elapsed: currentTime.value - new Date(transitionStartedAt.value).getTime(),
+        phase: game.value?.phase,
+        nightStep: game.value?.night_step,
+    });
+    if (!game.value || !transitionStartedAt.value) {
+        return null;
+    }
+
+    const startedAt = new Date(transitionStartedAt.value).getTime();
+
+    if (Number.isNaN(startedAt)) {
+        return null;
+    }
+
+    const elapsed =
+        currentTime.value + serverTimeOffset.value - startedAt;
+    const stageDuration = 3000;
+    const totalDuration = stageDuration * 2;
+
+    if (elapsed < 0 || elapsed >= totalDuration) {
+        return null;
+    }
+
+    const step = game.value.night_step;
+
+    let messages = [];
+
+    if (game.value.phase === 'night') {
+        if (step === 'mafia') {
+            messages = [
+                'ГОРОД ЗАСЫПАЕТ... ПРОСЫПАЕТСЯ МАФИЯ',
+                'ХОД МАФИИ',
+            ];
+        } else if (step === 'doctor') {
+            messages = [
+                'МАФИЯ СДЕЛАЛА ХОД',
+                'ХОД ДОКТОРА',
+            ];
+        } else if (step === 'commissioner') {
+            messages = [
+                'ДОКТОР СДЕЛАЛ ХОД',
+                'ХОД КОМИССАРА',
+            ];
+        }
+    } else if (game.value.phase === 'voting') {
+        messages = [
+            'КОМИССАР СДЕЛАЛ ХОД',
+            'ГОРОД ПРОСЫПАЕТСЯ',
+        ];
+    }
+
+    if (messages.length === 0) {
+        return null;
+    }
+
+    const stage = Math.floor(elapsed / stageDuration);
+    const stageElapsed = elapsed % stageDuration;
+
+    return {
+        message: messages[stage],
+        round: roundLabel.value,
+        opacity: Math.min(
+            stageElapsed / 500,
+            (stageDuration - stageElapsed) / 500,
+            1
+        ),
+    };
 });
 
 const nightStepName = computed(() => {
@@ -210,9 +316,21 @@ const availableTargets = computed(() => {
     );
 });
 
+// Игроки, которых доктор может выбрать для лечения.
+const doctorTargets = computed(() =>
+    visiblePlayers.value.filter(player => player.is_alive)
+);
+
+// Игроки, которых комиссар может проверить.
+const commissionerTargets = computed(() =>
+    visiblePlayers.value.filter(player => player.is_alive)
+);
+
 async function fetchGame() {
     try {
         error.value = '';
+
+        const requestStartedAt = Date.now();
 
         let result;
 
@@ -224,8 +342,19 @@ async function fetchGame() {
 
             const gameData = result.game ?? result;
 
+            const requestFinishedAt = Date.now();
+
+            if (gameData.server_time) {
+                const serverTime = new Date(gameData.server_time).getTime();
+                const requestMiddleTime =
+                    (requestStartedAt + requestFinishedAt) / 2;
+
+                serverTimeOffset.value = serverTime - requestMiddleTime;
+            }
+
             host.value = result.host ?? null;
             game.value = gameData;
+            transitionStartedAt.value = gameData.transition_started_at ?? null;
             players.value = gameData.players ?? [];
         } else {
             result = await gameService.getGame(
@@ -235,8 +364,19 @@ async function fetchGame() {
 
             const gameData = result.game ?? result;
 
+            const requestFinishedAt = Date.now();
+
+            if (gameData.server_time) {
+                const serverTime = new Date(gameData.server_time).getTime();
+                const requestMiddleTime =
+                    (requestStartedAt + requestFinishedAt) / 2;
+
+                serverTimeOffset.value = serverTime - requestMiddleTime;
+            }
+
             host.value = result.host ?? null;
             game.value = gameData;
+            transitionStartedAt.value = gameData.transition_started_at ?? null;
             players.value = gameData.players ?? [];
 
             // Синхронизируем административные права автоматической комнаты.
@@ -286,6 +426,30 @@ async function fetchGame() {
                 mafiaMeeting.value = meetingResult.meeting ?? null;
                 mafiaProposal.value = meetingResult.proposal ?? null;
             }
+
+            // Загружаем состояние доктора.
+            if (
+                myRole.value?.role === 'doctor' &&
+                myRole.value?.is_alive &&
+                gameData.status === 'active' &&
+                gameData.phase === 'night'
+            ) {
+                doctorState.value = await gameService.getDoctorState(
+                    props.roomCode
+                );
+            }
+
+            // Загружаем состояние комиссара.
+            if (
+                myRole.value?.role === 'commissioner' &&
+                myRole.value?.is_alive &&
+                gameData.status === 'active' &&
+                gameData.phase === 'night'
+            ) {
+                commissionerState.value = await gameService.getCommissionerState(
+                    props.roomCode
+                );
+            }
         }
     } catch (err) {
         console.error('Ошибка загрузки игры:', err);
@@ -302,6 +466,56 @@ async function fetchGame() {
             'Не удалось загрузить состояние игры.';
     } finally {
         loading.value = false;
+    }
+}
+
+// Доктор выбирает игрока для лечения.
+async function doctorSave(targetId) {
+    if (doctorActionLoading.value) return;
+
+    doctorActionLoading.value = true;
+    doctorError.value = '';
+    doctorMessage.value = '';
+
+    try {
+        const result = await gameService.savePlayer(
+            props.roomCode,
+            targetId
+        );
+
+        doctorMessage.value = result.message || 'Игрок выбран для лечения.';
+        await fetchGame();
+    } catch (err) {
+        doctorError.value =
+            err.response?.data?.message ||
+            'Не удалось выполнить действие доктора.';
+    } finally {
+        doctorActionLoading.value = false;
+    }
+}
+
+// Комиссар проверяет игрока.
+async function commissionerCheck(targetId) {
+    if (commissionerActionLoading.value) return;
+
+    commissionerActionLoading.value = true;
+    commissionerError.value = '';
+    commissionerMessage.value = '';
+
+    try {
+        const result = await gameService.checkPlayer(
+            props.roomCode,
+            targetId
+        );
+
+        commissionerMessage.value = result.message || 'Проверка выполнена.';
+        await fetchGame();
+    } catch (err) {
+        commissionerError.value =
+            err.response?.data?.message ||
+            'Не удалось выполнить проверку.';
+    } finally {
+        commissionerActionLoading.value = false;
     }
 }
 
@@ -416,6 +630,10 @@ async function respondToMafiaProposal(responseValue) {
 }
 
 onMounted(async () => {
+    clockTimer = setInterval(() => {
+        currentTime.value = Date.now();
+    }, 100);
+
     await fetchGame();
 
     pollingTimer = setInterval(fetchGame, 2000);
@@ -425,7 +643,12 @@ onUnmounted(() => {
     if (pollingTimer) {
         clearInterval(pollingTimer);
     }
+
+    if (clockTimer) {
+        clearInterval(clockTimer);
+    }
 });
+
 </script>
 
 <template>
@@ -465,7 +688,21 @@ onUnmounted(() => {
                 </button>
             </div>
         </header>
+        <div
+            v-if="transitionScene && !game?.paused_at"
+            class="transition-overlay"
+        >
+            <div
+                class="transition-content"
+                :style="{ opacity: transitionScene.opacity }"
+            >
+                <p class="transition-round">
+                    {{ transitionScene.round }}
+                </p>
 
+                <h1>{{ transitionScene.message }}</h1>
+            </div>
+        </div>
         <div v-if="game?.paused_at" class="pause-overlay">
             <div class="pause-overlay-content">
                 <span class="pause-decoration"></span>
@@ -597,6 +834,7 @@ onUnmounted(() => {
                 >
                     <div class="mafia-modal">
                     <div class="mafia-panel-header">
+                        <p class="eyebrow">{{ roundLabel }}</p>
                         <p class="eyebrow">СЕКРЕТНОЕ СОВЕЩАНИЕ</p>
                         <h2>Семья принимает решение</h2>
                         <p>Выберите следующую жертву или предложите пропустить убийство.</p>
@@ -747,12 +985,133 @@ onUnmounted(() => {
                     </p>
                     </div>
                 </section>
+                                <!-- Панель доктора -->
+                <section
+                    v-if="
+                        myRole?.role === 'doctor' &&
+                        isAlive &&
+                        game.phase === 'night' &&
+                        game.night_step === 'doctor'
+                    "
+                    class="mafia-panel"
+                >
+                    <div class="mafia-modal">
+                        <div class="mafia-panel-header">
+                            <p class="eyebrow">{{ roundLabel }}</p>
+                            <p class="eyebrow">СЕКРЕТНАЯ МИССИЯ</p>
+                            <h2>Доктор на дежурстве</h2>
+                            <p>Выберите игрока, которого хотите спасти этой ночью.</p>
+                        </div>
+
+                        <div v-if="!doctorState?.has_acted">
+                            <h3>Кого будем лечить?</h3>
+
+                            <div class="target-list">
+                                <button
+                                    v-for="player in doctorTargets"
+                                    :key="player.id"
+                                    type="button"
+                                    class="target-button"
+                                    :class="{
+                                        selected: Number(doctorSelectedTargetId) === Number(player.id)
+                                    }"
+                                    :disabled="!!game.paused_at || doctorActionLoading"
+                                    @click="doctorSelectedTargetId = player.id"
+                                >
+                                    <span>{{ player.nickname }}</span>
+                                    <span
+                                        v-if="Number(doctorSelectedTargetId) === Number(player.id)"
+                                    >
+                                        ✓
+                                    </span>
+                                </button>
+                            </div>
+
+                            <div class="mafia-actions">
+                                <button
+                                    class="mafia-button primary"
+                                    :disabled="
+                                        !!game.paused_at ||
+                                        !doctorSelectedTargetId ||
+                                        doctorActionLoading
+                                    "
+                                    @click="doctorSave(doctorSelectedTargetId)"
+                                >
+                                    {{ doctorActionLoading ? 'Сохраняем...' : 'Подтвердить лечение' }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-else class="waiting-message">
+                            <p>Вы уже сделали свой выбор этой ночью.</p>
+                            <p v-if="doctorState.action?.target_nickname">
+                                Вы выбрали для лечения:
+                                <strong>{{ doctorState.action.target_nickname }}</strong>
+                            </p>
+                            <p>Ожидаем завершения ночи...</p>
+                        </div>
+
+                        <p v-if="doctorMessage" class="mafia-message">
+                            {{ doctorMessage }}
+                        </p>
+
+                        <p v-if="doctorError" class="mafia-error">
+                            {{ doctorError }}
+                        </p>
+                    </div>
+                </section>
             </template>
         </main>
     </div>
 </template>
 
 <style scoped>
+.transition-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #000;
+    animation: transition-background 6s ease forwards;
+}
+
+.transition-content {
+    width: 90%;
+    text-align: center;
+    transition: opacity 0.1s linear;
+}
+
+.transition-round {
+    margin-bottom: 24px;
+    color: #b58b54;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 6px;
+}
+
+.transition-content h1 {
+    margin: 0;
+    color: #f2e9df;
+    font-family: Georgia, serif;
+    font-size: clamp(28px, 5vw, 64px);
+    font-weight: 400;
+    letter-spacing: 4px;
+    line-height: 1.3;
+    text-transform: uppercase;
+}
+
+@keyframes transition-background {
+    0%, 91.66% {
+        background: #000;
+    }
+
+    100% {
+        background: rgba(0, 0, 0, 0);
+    }
+}
+
 .game-screen {
     min-height: 100vh;
     background:

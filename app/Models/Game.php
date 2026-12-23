@@ -18,6 +18,7 @@ class Game extends Model
         'started_at',
         'finished_at',
         'phase_started_at',
+        'transition_started_at',
         'paused_at',
         'remaining_seconds',
     ];
@@ -29,6 +30,7 @@ class Game extends Model
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
             'phase_started_at' => 'datetime',
+            'transition_started_at' => 'datetime',
             'paused_at' => 'datetime',
             'remaining_seconds' => 'integer',
         ];
