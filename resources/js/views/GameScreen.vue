@@ -128,6 +128,7 @@ const selectedVoteTargetId = ref(null);
 
 const selectedTargetId = ref(null);
 const doctorSelectedTargetId = ref(null);
+const commissionerSelectedTargetId = ref(null);
 const mafiaActionLoading = ref(false);
 const mafiaMessage = ref('');
 const mafiaError = ref('');
@@ -514,6 +515,32 @@ async function commissionerCheck(targetId) {
         commissionerError.value =
             err.response?.data?.message ||
             'Не удалось выполнить проверку.';
+    } finally {
+        commissionerActionLoading.value = false;
+    }
+}
+
+// Комиссар подтверждает, что запомнил результат проверки.
+async function commissionerConfirm() {
+    if (commissionerActionLoading.value) return;
+
+    commissionerActionLoading.value = true;
+    commissionerError.value = '';
+    commissionerMessage.value = '';
+
+    try {
+        const result = await gameService.confirmCommissioner(
+            props.roomCode
+        );
+
+        commissionerMessage.value =
+            result.message || 'Результат проверки подтверждён.';
+
+        await fetchGame();
+    } catch (err) {
+        commissionerError.value =
+            err.response?.data?.message ||
+            'Не удалось подтвердить результат проверки.';
     } finally {
         commissionerActionLoading.value = false;
     }
@@ -1048,7 +1075,18 @@ onUnmounted(() => {
                                 Вы выбрали для лечения:
                                 <strong>{{ doctorState.action.target_nickname }}</strong>
                             </p>
-                            <p>Ожидаем завершения ночи...</p>
+                            <button
+                                type="button"
+                                class="mafia-button primary"
+                                :disabled="!!game.paused_at || commissionerActionLoading"
+                                @click="commissionerConfirm"
+                            >
+                                {{
+                                    commissionerActionLoading
+                                        ? 'Подтверждаем...'
+                                        : 'Запомнил'
+                                }}
+                            </button>
                         </div>
 
                         <p v-if="doctorMessage" class="mafia-message">
@@ -1057,6 +1095,107 @@ onUnmounted(() => {
 
                         <p v-if="doctorError" class="mafia-error">
                             {{ doctorError }}
+                        </p>
+                    </div>
+                </section>
+                                <!-- Панель комиссара -->
+                <section
+                    v-if="
+                        myRole?.role === 'commissioner' &&
+                        isAlive &&
+                        game.phase === 'night' &&
+                        game.night_step === 'commissioner'
+                    "
+                    class="mafia-panel"
+                >
+                    <div class="mafia-modal">
+                        <div class="mafia-panel-header">
+                            <p class="eyebrow">{{ roundLabel }}</p>
+                            <p class="eyebrow">СЕКРЕТНАЯ МИССИЯ</p>
+                            <h2>Комиссар ведёт расследование</h2>
+                            <p>Выберите игрока, чтобы проверить его роль.</p>
+                        </div>
+
+                        <div v-if="!commissionerState?.has_checked">
+                            <h3>Кого будем проверять?</h3>
+
+                            <div class="target-list">
+                                <button
+                                    v-for="player in commissionerTargets"
+                                    :key="player.id"
+                                    type="button"
+                                    class="target-button"
+                                    :class="{
+                                        selected: Number(commissionerSelectedTargetId) === Number(player.id)
+                                    }"
+                                    :disabled="!!game.paused_at || commissionerActionLoading"
+                                    @click="commissionerSelectedTargetId = player.id"
+                                >
+                                    <span>{{ player.nickname }}</span>
+                                    <span
+                                        v-if="
+                                            Number(commissionerSelectedTargetId) === Number(player.id)
+                                        "
+                                    >
+                                        ✓
+                                    </span>
+                                </button>
+                            </div>
+
+                            <div class="mafia-actions">
+                                <button
+                                    class="mafia-button primary"
+                                    :disabled="
+                                        !!game.paused_at ||
+                                        !commissionerSelectedTargetId ||
+                                        commissionerActionLoading
+                                    "
+                                    @click="commissionerCheck(commissionerSelectedTargetId)"
+                                >
+                                    {{
+                                        commissionerActionLoading
+                                            ? 'Проверяем...'
+                                            : 'Проверить игрока'
+                                    }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-else class="waiting-message commissioner-result-panel">
+                            <p class="commissioner-status">ПРОВЕРКА ЗАВЕРШЕНА</p>
+
+                            <template v-if="commissionerState?.result">
+                                <p class="commissioner-target">
+                                    {{ commissionerState.result.target_nickname }}
+                                </p>
+
+                                <h3
+                                    :class="
+                                        commissionerState.result.result === 'mafia'
+                                            ? 'commissioner-result-mafia'
+                                            : 'commissioner-result-town'
+                                    "
+                                >
+                                    {{
+                                        commissionerState.result.result === 'mafia'
+                                            ? 'МАФИЯ'
+                                            : 'НЕ МАФИЯ'
+                                    }}
+                                </h3>
+                            </template>
+
+                            <button
+                                type="button"
+                                class="mafia-button primary commissioner-confirm-button"
+                                :disabled="!!game.paused_at || commissionerActionLoading"
+                                @click="commissionerConfirm"
+                            >
+                                {{ commissionerActionLoading ? 'ПОДТВЕРЖДЕНИЕ...' : 'ЗАПОМНИЛ' }}
+                            </button>
+                        </div>
+
+                        <p v-if="commissionerError" class="mafia-error">
+                            {{ commissionerError }}
                         </p>
                     </div>
                 </section>
@@ -2114,5 +2253,48 @@ onUnmounted(() => {
         font-size: 8px;
         letter-spacing: 3px;
     }
+}
+
+.commissioner-result-mafia {
+    color: #ef4444;
+    font-weight: 700;
+    font-size: 1.1rem;
+    margin-top: 12px;
+}
+
+.commissioner-result-town {
+    color: #22c55e;
+    font-weight: 700;
+    font-size: 1.1rem;
+    margin-top: 12px;
+}
+
+.commissioner-result-panel {
+    text-align: center;
+}
+
+.commissioner-status {
+    color: #b58b54;
+    font-size: 10px;
+    letter-spacing: 3px;
+}
+
+.commissioner-target {
+    margin-top: 20px;
+    color: #f2e9df;
+    font-family: Georgia, serif;
+    font-size: 22px;
+}
+
+.commissioner-result-panel h3 {
+    margin: 15px 0 25px;
+    font-family: Georgia, serif;
+    font-size: 28px;
+}
+
+.commissioner-confirm-button {
+    width: 100%;
+    margin-top: 15px;
+    letter-spacing: 3px;
 }
 </style>

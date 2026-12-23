@@ -138,4 +138,7 @@ Route::middleware('room.player')->get(
     [CommissionerController::class, 'state']
 );
 
-
+Route::middleware('room.player')->post(
+    '/rooms/{code}/commissioner/confirm',
+    [CommissionerController::class, 'confirm']
+);

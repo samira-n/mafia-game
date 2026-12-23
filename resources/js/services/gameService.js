@@ -199,6 +199,19 @@ export const gameService = {
         return response.data;
     },
 
+        // Подтвердить, что комиссар запомнил результат
+    async confirmCommissioner(code) {
+        const token = sessionStorage.getItem('mafia_player_token');
+
+        const response = await api.post(
+            `/rooms/${code}/commissioner/confirm`,
+            {},
+            authHeaders(token)
+        );
+
+        return response.data;
+    },
+
     // Проголосовать
     async vote(code, targetId) {
         const token = sessionStorage.getItem('mafia_player_token');
