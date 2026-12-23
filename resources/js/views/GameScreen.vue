@@ -417,8 +417,8 @@ async function fetchGame() {
                 }
             }
 
-            // Получаем личную роль, пока игра активна.
-            if (gameData.status === 'active' && !myRole.value) {
+            // Получаем актуальную личную роль и состояние игрока.
+            if (gameData.status === 'active') {
                 const roleResult = await gameService.getMyRole(
                     props.roomCode,
                     playerToken()

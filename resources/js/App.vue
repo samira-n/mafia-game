@@ -215,14 +215,14 @@
                             <span>Ты играешь вместе со всеми</span>
                         </button>
 
-                        <button
+                        <!-- <button
                             type="button"
                             :class="{ selected: createForm.mode === 'moderator' }"
                             @click="createForm.mode = 'moderator'"
                         >
                             <strong>С ведущим</strong>
                             <span>Ты управляешь игрой</span>
-                        </button>
+                        </button> -->
                     </div>
 
                     <label class="field-label">МАКСИМУМ ИГРОКОВ</label>
