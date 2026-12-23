@@ -37,7 +37,8 @@ export const gameService = {
 
         // Поставить игру на паузу
     async pauseGame(code) {
-        const token = sessionStorage.getItem('mafia_host_token');
+        const token = sessionStorage.getItem('mafia_host_token')
+            || sessionStorage.getItem('mafia_player_token');
 
         const response = await api.post(
             `/rooms/${code}/pause`,
@@ -50,7 +51,8 @@ export const gameService = {
 
     // Возобновить игру
     async resumeGame(code) {
-        const token = sessionStorage.getItem('mafia_host_token');
+        const token = sessionStorage.getItem('mafia_host_token')
+            || sessionStorage.getItem('mafia_player_token');
 
         const response = await api.post(
             `/rooms/${code}/resume`,

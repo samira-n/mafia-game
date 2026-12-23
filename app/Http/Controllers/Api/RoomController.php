@@ -81,6 +81,7 @@ class RoomController extends Controller
 
         if ($validated['mode'] === 'automatic') {
             $playerToken = bin2hex(random_bytes(32));
+            $hostToken = $playerToken;
         }
 
         //Создаём комнату и при необходимости игрока
@@ -1088,7 +1089,6 @@ class RoomController extends Controller
             if ($player->is_host && $room->mode === 'automatic') {
 
                 $newHostCandidates = $game->players()
-                    ->where('is_alive', true)
                     ->whereNull('left_at')
                     ->where('id', '!=', $gamePlayer->id)
                     ->with('roomPlayer')
